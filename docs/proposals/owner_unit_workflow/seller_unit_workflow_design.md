@@ -2,6 +2,8 @@
 
 > **Status: implemented on 29 October 2026.** This document preserves the approved editable design and records the production contract. “Seller” in older history means **Owner**; the only stored role authority is `CRM Lead.party_type = Owner`.
 
+The [10 December intake proposal](../2026-12-buyer-unit-intake/README.md) revisits initial prices, locked ownership, standalone Units, public listing evidence and Buyer suggestions. It is not part of this October implementation. In this record, **Listed** means internal Buyer eligibility, not publication on a public property website.
+
 ## Purpose and boundary
 
 The Owner workflow guides an agent from first contact to a safely matchable resale listing. It is deliberately separate from the Buyer workflow:

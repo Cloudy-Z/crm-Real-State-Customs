@@ -1,5 +1,7 @@
 # Implementation Notes
 
+Historical notes from the early app. For released behavior, use the [technical guide](docs/TECHNICAL_GUIDE.md). For the proposed December changes to Buyer requirements and Unit intake, use the [design and acceptance checklist](docs/proposals/2026-12-buyer-unit-intake/README.md). The child table below is no longer the authoritative Buyer Interest.
+
 The backend customization is isolated in this app. It creates three real-estate DocTypes and adds real-estate fields to `CRM Lead` and `User` through install hooks and fixtures.
 
 The CRM Lead actions that are visible to agents are implemented in the CRM fork at `frontend/src/pages/Lead.vue`. The action API remains in this custom app so the same business rules can be reused by the frontend, migration scripts, and any future integration layer.

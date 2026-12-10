@@ -1,0 +1,17 @@
+flowchart TD
+    A["Save Unit: Owner action, Desk, API or import"] --> B{"Valid ownership, type and location?"}
+    B -->|No| C["Explain missing or conflicting fields"]
+    B -->|Yes| D["Save inventory; a price can be unknown"]
+    D --> E["After commit: evaluate Unit for existing open requests"]
+    R["Price recorded, listing approved or eligibility changed"] --> E
+    E --> F{"Available, correctly priced for this deal and eligible for Buyer matching?"}
+    F -->|No| G["No actionable suggestions; retire stale ones"]
+    F -->|Yes| H["Find compatible active Buyer requests and score the pairs"]
+    H --> I["Upsert one suggestion per request and Unit; no change to lead or offer"]
+    I --> J["Agent opens existing guided Match Requested Unit action"]
+    J --> K["Recheck access, request and Unit before linking"]
+    D --> P["Authorized user requests website publication"]
+    P --> Q{"Marketable and verified attachments complete?"}
+    Q -->|No| S["Keep off website; show missing items internally"]
+    Q -->|Yes| T["Publish approved listing fields and approved media only"]
+    T --> U["Recheck on status, delivery or evidence changes; remove if ineligible"]

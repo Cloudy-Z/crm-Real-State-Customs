@@ -4,6 +4,8 @@
 **Snapshot:** 29 October 2026. Custom app `main` at `669ddfb`; CRM fork `develop` at `6474cf88`. This is the Owner Lead / Unit listing workflow release.
 **Companion files:** [`AGENTS.md`](../AGENTS.md) is the condensed rulebook for AI coding agents. The editable diagrams in [`diagrams/`](diagrams/) are the sources for every diagram in this guide.
 
+**10 December 2026 — design review, not a feature release.** The [Buyer requirements, Unit intake and matching proposal](proposals/2026-12-buyer-unit-intake/README.md) covers changes to the forms, price collection and automation. Its [editable flow](proposals/2026-12-buyer-unit-intake/unit_matching.mmd), [data model](proposals/2026-12-buyer-unit-intake/requirement_model.mmd) and [staging checklist](proposals/2026-12-buyer-unit-intake/acceptance.md) describe proposed behavior. Sections 4–12 below describe the October release.
+
 ---
 
 ## Contents
@@ -750,4 +752,8 @@ The requested Owner Lead workflow, full sectioned Add Property form, Owner docum
 
 **Live acceptance is still required after Frappe Cloud deploy:** create an Owner Lead, complete an Initial Qualification Call, create one Owner Price Unit and one Agent Pricing Unit, collect private evidence, verify the Buyer match gate, observe the 3-month next action/Event, and open a Unit from the portal to verify its View/Buyer cards.
 
-The project's working rule remains to agree on an editable Mermaid design first, then implement.
+### December differences to check before implementation
+
+The released picker lets an agent select several **Units**, but stores a single value for each location/type preference. No bedrooms or nanny-room preference is stored on `Lead Interest`. `Real Estate Unit.project` is required and the current SKU generator rejects a missing Compound; hiding the control alone would break intake. Agent Pricing permits missing prices in its early stages. Owner Price does not offer a pending-owner-price step.
+
+The released internal `Listed` state is not a public listing. Neither repository implements a public property catalogue. The released matching entry point is a Buyer action; creating a Unit does not generate persistent suggestions for existing requests. Follow the [December proposal](proposals/2026-12-buyer-unit-intake/README.md) for the proposed storage, server gates and migration. The project's working rule remains to agree on the editable design first, then implement.

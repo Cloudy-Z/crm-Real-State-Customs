@@ -6,6 +6,14 @@ The human-readable explanation of the same system is in [`docs/TECHNICAL_GUIDE.m
 
 > Snapshot: updated 29 Oct 2026 for the Owner Lead / Unit listing workflow release. Current verification baseline: **144 backend tests OK, 159/159 frontend tests (11 files)**. If the code and this file disagree, the code wins. Fix this file in the same commit.
 
+### Pending December design — not released
+
+Read the [10 December design](docs/proposals/2026-12-buyer-unit-intake/README.md) and its [staging checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md) before changing requirement storage, Unit creation, Owner intake or matching. The test counts above are October results, not verification of this proposal.
+
+Keep one physical type/location per Unit; multi-select belongs to Buyer alternatives. Preserve legacy Brokerage history and stored sale/rent purpose even when their controls disappear. Separate saving an unpriced Unit, Buyer eligibility, and public website publication. Matching on Unit creation must suggest a pair, not create a Buyer Interest outside the guided action. The website target, Fast Selling tag scope and WhatsApp finance reference are approval items in the design.
+
+When behavior changes, update this guide, the portal `AGENTS.md`, the human technical guide, the affected Mermaid sources and acceptance tests in the same release. Mark proposals implemented only after identifying the actual commits and recording what was tested.
+
 ---
 
 ## 1. What the system is

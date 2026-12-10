@@ -12,6 +12,7 @@ This app owns the data model, business rules, workflow engine, Smart Match, migr
 | [AGENTS.md](AGENTS.md) | Rulebook and knowledge base for AI coding agents: invariants, file map, how to make changes safely, verification commands, incident lessons. |
 | [docs/diagrams/](docs/diagrams/) | Editable Mermaid sources for every diagram. |
 | [docs/proposals/owner_unit_workflow/](docs/proposals/owner_unit_workflow/seller_unit_workflow_design.md) | Implemented Owner Lead/Unit listing workflow contract and editable Mermaid diagrams. |
+| [December Buyer and Unit design](docs/proposals/2026-12-buyer-unit-intake/README.md) | Proposed only: dependent multi-select requirements, standalone Units, unpriced intake, website evidence and automatic Buyer suggestions. Includes editable Mermaid and a [staging checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md). |
 | [tools/compound_import/](tools/compound_import/IMPORT_GUIDE.md) | Converter and verifier for importing Destinations, Developers, Amenities, Compounds and Phases from a spreadsheet. |
 | [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md) | Early implementation notes (historical; the technical guide is current). |
 
