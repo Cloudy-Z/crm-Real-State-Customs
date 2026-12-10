@@ -1,8 +1,8 @@
 # Owner Lead and Unit Listing Workflow — Implementation Record
 
-> **Status: implemented on 29 October 2026.** This document preserves the approved editable design and records the production contract. “Seller” in older history means **Owner**; the only stored role authority is `CRM Lead.party_type = Owner`.
+> **Status: October implementation record, updated with December supersessions.** This preserves the approved Owner workflow rationale; current working-tree rules are linked below and are not a deployment assertion. “Seller” in older history means **Owner**; the only stored role authority is `CRM Lead.party_type = Owner`.
 
-The [10 December intake proposal](../2026-12-buyer-unit-intake/README.md) revisits initial prices, locked ownership, standalone Units, public listing evidence and Buyer suggestions. It is not part of this October implementation. In this record, **Listed** means internal Buyer eligibility, not publication on a public property website.
+The [December contract](../2026-12-buyer-unit-intake/README.md) supersedes initial-price, locked Owner/source, standalone intake, readiness and suggestion rules. [Smart Match](../../SMART_MATCH.md) and [release validation](../../RELEASE_VALIDATION.md) maintain matching and actual verification status. **Listed** records internal Owner listing approval. Actual new Buyer eligibility also requires live commercial readiness; neither approval nor packet completeness publishes a property.
 
 ## Purpose and boundary
 
@@ -30,7 +30,7 @@ This separation prevents an Owner pricing/document action from changing a Buyer 
 3. An Interested Owner can use **Add Property**, a General Follow-up Call, or an Explore Meeting. The Owner workflow panel is separate from the Buyer Interest Workboard.
 4. **Add Property** opens the full Unit tab/section layout, with the Owner prefilled and protected. It creates a Resale Unit, a completed intake audit action and exactly one successor action.
 5. The Owner chooses one pricing path:
-   - **Owner Price:** the Unit proceeds to **Documents Pending**.
+   - **Owner Price:** priced intake proceeds to **Documents Pending**. Missing applicable figures stays **Pricing Requested**, with one **Price Decision — Collect Owner Price** successor. Either path may save without a figure.
    - **Agent Pricing:** the Unit proceeds to **Pricing Requested**. The agent records the comparable/recommendation basis and at least one proposal; then the Owner accepts, sets another price, requests re-pricing, or declines.
 6. The **Listing Documents** action captures/updates ownership evidence, Owner ID/passport evidence and the listing agreement. Files must be private. Marking Listed runs the server gate.
 7. A Listed Unit has a planned **Availability Verification** call three months later. The daily scheduler makes it Due and reconciles one Event/action; it does not automatically claim that the Unit is available.
@@ -39,7 +39,7 @@ This separation prevents an Owner pricing/document action from changing a Buyer 
 
 | Listing state | Unit actions | Result |
 |---|---|---|
-| Pricing Requested | Agent Pricing, Pricing Follow-up Call | Price Proposed or remains pending |
+| Pricing Requested | Collect Owner Price for Owner Price; Agent Pricing for Agent Pricing | Owner figure → Documents Pending; agent proposal → Price Proposed; one successor |
 | Price Proposed | Price Decision, Pricing Follow-up Call | Documents Pending, Pricing Requested, Withdrawn |
 | Documents Pending | Listing Documents, General Follow-up Call | Listed when all evidence passes; otherwise remains pending |
 | Listed | Availability Verification | Verification Due on the planned date; still owner-controlled |
@@ -51,7 +51,7 @@ This separation prevents an Owner pricing/document action from changing a Buyer 
 
 ## Evidence and pricing gate
 
-The system allows a pre-price Agent Pricing intake but will not list a Unit until all relevant conditions are true:
+The December implementation permits pre-price intake on either pricing path but will not list a Unit until all relevant conditions are true:
 
 1. the applicable sale price and/or monthly/daily rent exists for `Listing Purpose`;
 2. a **privately uploaded** Owner document row is Received or Verified for **Ownership Contract** or **Title Deed / Registration**;
@@ -59,12 +59,12 @@ The system allows a pre-price Agent Pricing intake but will not list a Unit unti
 4. a Listing Agreement type, signed date and **privately uploaded** signed agreement are recorded; and
 5. uploaded Owner evidence and agreement files are private.
 
-The agent proposes a price; the Owner makes the final price decision. The confirmed financial inputs continue to use the canonical Unit calculation: Total Net = Paid + Over Net + Remaining, with the defined taxes and commission calculation. A proposal does not alter the live asking price until the Owner accepts/sets it.
+The agent proposes a price; the Owner makes the final price decision. Current Down Payment uses Paid + Gross Over + included Paid Maintenance; Total Selling Price adds Remaining. Original is Paid + Remaining, while Remaining Maintenance stays separate. The December contract gives the Net/Gross reverse calculation, rounding and worked example. A proposal does not alter the live asking price until the Owner accepts/sets it.
 
 ## Buyer visibility, meetings and insights
 
 - An Owner-owned Unit is included in new Buyer Smart Match/manual selection/direct Interest binding only when it is Available and `Listed`, or in the limited **14-day Verification Due grace**. The final `LeadInterest.validate` check prevents any UI/API bypass.
-- Primary Units and historical Units without a listing lifecycle remain compatible with existing inventory behavior.
+- December commercial readiness also checks Primary and historical stock. Blank Owner lifecycle is not clearance; live structure, transaction price and Owner evidence/dates are rechecked. Optional packet layout/sheet/photo and installments do not block otherwise valid internal matching. No public website/publish action exists.
 - Buyer **Owner Meetings** and **Showings** are projected to the Unit and Owner Lead. Buyer Closing, signed contract and abandoned closing refresh the Owner Lead rollup.
 - `active_buyer_interest_count` is the number of distinct Buyers with active Interests on the Unit. `total_buyer_interest_count` is the distinct Buyer count across all linked Interests. Interest hooks and the migration reconcile them.
 - Unit Track Changes and Track Views are enabled. The portal records one unique user view through `log_unit_view()` and displays views, active Buyers and all linked Buyers on the Unit form.
@@ -82,6 +82,10 @@ The agent proposes a price; the Owner makes the final price decision. The confir
 7. **New** or **Fresh Lead** — the Owner’s stored origin when none of the above applies.
 
 The Lead Status remains read-only. Buyer statuses (Requested and Offer Sent) remain Buyer-only because they come from Buyer Interests.
+
+Availability Verification offers **Review Documents** to move the Unit to Documents Pending and schedule Listing Documents. Use it to rebind older legal Files to the correct Unit/evidence area, replace missing evidence or renew an expired agreement. **Still Available** rechecks the legal/price gate before renewing verification; it cannot approve expired or missing evidence.
+
+Owner Add Property requires an Interested Owner and uses one atomic action path whether opened directly or from the current Add Property action. A different open Lead action must be completed first. Retrying the same client request does not duplicate intake or its successor.
 
 ## Scheduler and overdue safety
 

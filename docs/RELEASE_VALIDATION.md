@@ -1,0 +1,36 @@
+# December Buyer and Unit release: validation and rollout
+
+The December changes passed a clean install and two consecutive migrations on a disposable Frappe **16.65.0** site. They have not been deployed to the live Frappe Cloud site. The release adds internal inventory and matching only. No public website, publishing endpoint, automatic offer or customer message was added.
+
+## What was verified on 10 December 2026
+
+| Check | Result | What the check establishes |
+|---|---|---|
+| Backend suite | 232 tests passed | Buyer alternatives, budgets, Owner actions, scoped private attachments, pricing, readiness, permission rules, matching, layouts and historical contracts. These tests use Frappe doubles, not a database. |
+| Portal suite | 182 tests passed in 14 files | Criteria order, linked alternatives, unsaved multi-select, suggestion review, Unit intake, action serialization and existing portal controls. |
+| Portal ESLint and build | 0 errors, 3 existing component warnings; production build passed, 2,664 modules transformed | Final assets and `crm.html` built with Yarn in a bench-shaped checkout. The lockfile now includes the existing phone library dependency; no wholesale dependency update. |
+| Schema and install | Both apps installed on a second empty site with no manual field creation, SQL or temporary source patch. Two migrations passed. | Python 3.14.10, Frappe 16.65.0, MariaDB 11.8.10, Redis 7.0.15. A separate real-site metadata check covered 24 DocTypes plus Link/layout references, with no errors. |
+| Unit ORM | 7 checks passed | Real insert/save behavior, standalone identity, unpriced draft, stored financial figures, duplicate identity and immutable Owner. |
+| Owner action cycle | 17 real-site checks passed | Fresh and already-planned Add Property, idempotent retry, actual Frappe Event, missing-price collection, positive Gross sale calculation, Rent intent/monthly price, private File binding and approval. Ownership evidence, ID and agreement used separate valid PDFs. |
+| Forward and reverse matching | 40 real-site checks passed | Matching methods were called through Frappe's request handler with disposable records. Internal worker functions were exercised directly. Results agreed on score/reasons; inaccessible, unpriced and stale Units were excluded. Repeat processing produced one pair, with no new Interest, action or Buyer counter. Checked Administrator, Sales User, restricted User and Guest contexts. All test fixtures were rolled back. |
+| Portal route and assets | Login and authenticated `/crm` returned HTTP 200 | The page contained the Vue app mount and its two compiled entry scripts existed. Unauthenticated `/crm` returned 403. This was a route smoke test, not a browser click-through of every form. |
+| Source and docs | Python compile, Frappe's `orjson` parser and `git diff --check` passed | Eleven changed Mermaid sources rendered. The diagrams remain editable in Git. |
+
+The production build reports an existing Workbox/`brace-expansion` warning and only one precache entry. The online portal builds; offline/PWA caching was not certified. The disposable site did not reproduce production worker concurrency, storage-provider behavior or a full upgrade against a copy of your live data.
+
+## Why the real-site tests mattered
+
+- On a clean v16 install, `Email Template.reference_doctype` already exists in core. The CRM installer used to create it whenever `enabled` was missing, causing a duplicate-field failure. [`crm/install.py`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/crm/install.py) now checks both fields individually. No core field or site data is deleted.
+- Creating a Unit refreshed counters and saved a second copy of the same Owner Lead before the guided action finished. Frappe then rejected the outer save as stale. The [Owner service](../real_estate_crm_customs/owner_workflow.py) now refreshes counters without rolling up the Lead until the action completes. Both the standalone intake button and a planned Add Property action use the same transaction.
+- The old rent validator assigned values as if a Frappe Document were a Python dictionary. A positive monthly rent failed only on a real save. The [Unit controller](../real_estate_crm_customs/real_estate_crm_customs/doctype/real_estate_unit/real_estate_unit.py) now uses `Document.set`. The old Resale-only restriction on the sale input `paid` was also removed; renting itself remains Resale-only.
+- Forward matching passed a projected database row without a DocType into a permission check. Administrator bypassed it; a Sales User saw `DocType None not found`. The [forward inventory selector](../real_estate_crm_customs/api.py) now checks the actual Unit document. The same Sales User returned the expected Unit, and a user restricted from that Unit still could not see it.
+
+## Rollout and first checks on your site
+
+1. Back up the site. On a staging copy, update the custom app (`main`) and CRM fork (`develop`) to the corresponding December revisions. Migrate with the backend changes before serving the new portal assets. On a **new** site, install the `crm` dependency before `real_estate_crm_customs`. No manual SQL or clearing Lead records is required.
+2. Rebuild CRM assets, restart the normal workers and scheduler, and hard-refresh `/crm`. Check that the `long` queue runs and the five-minute matching repair task is enabled. Confirm the site's currency for budget comparisons.
+3. As a **sales agent**, qualify an Owner, add an unpriced Unit, and verify **Collect Owner Price** appears. Set Gross Over and paid maintenance; compare the saved total with the [pricing example](proposals/2026-12-buyer-unit-intake/README.md). Check the Owner, legal evidence, verification dates and **Ready for inventory**. Missing marketing assets alone should only leave the private sales packet incomplete.
+4. As a Buyer agent, create a Requested Interest with two alternatives. Add a commercially ready Unit matching only one branch. Verify exactly one internal suggestion and no offer. Review it from the guided action, then remove availability or access before submitting and verify that the stale selection is rejected. Repeat as an agent with restricted Unit permissions.
+5. Review representative **older** Units and unresolved migration logs before relying on inventory counts. Closed deals, old prices, old SKUs and earlier evidence were not rewritten or approved by migration. Use the Owner workflow to renew or rebind older legal evidence. Confirm financial inputs and room counts for older active inventory rather than assuming a zero or an old gross total is a verified quote.
+
+Use the [full acceptance checklist](proposals/2026-12-buyer-unit-intake/acceptance.md) for staging sign-off. The [Smart Match guide](SMART_MATCH.md) links the exact services, UI components and tests used by the feature.

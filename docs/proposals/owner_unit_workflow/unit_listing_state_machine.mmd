@@ -1,5 +1,5 @@
 ---
-title: Owner Unit listing_status state machine — implemented 29 Oct 2026
+title: Owner Unit listing_status state machine — December working-tree contract
 ---
 stateDiagram-v2
     direction TB
@@ -7,16 +7,18 @@ stateDiagram-v2
     state "Pricing Requested" as PR
     state "Price Proposed" as PP
     state "Documents Pending" as DP
-    state "Listed (Buyer-matchable)" as LI
+    state "Listed (Owner-approved)" as LI
     state "Verification Due" as VD
     state "Off Market" as OM
     state "Withdrawn" as WD
     state "Available / Reserved / Sold / Rented\n(separate availability state)" as AV
 
-    [*] --> DP: Owner Price at full intake
+    [*] --> DP: Owner Price with applicable figures
+    [*] --> PR: Owner Price without figure; Collect Owner Price
+    PR --> DP: Collect Owner Price; applicable figures confirmed
     [*] --> PR: Agent Pricing at full intake
 
-    PR --> PP: Agent proposal with basis and price
+    PR --> PP: Agent Pricing proposal with basis and price
     PP --> DP: Owner accepts proposal or sets price
     PP --> PR: Owner requests re-price
     PP --> WD: Owner declines
@@ -24,7 +26,10 @@ stateDiagram-v2
     DP --> LI: Private evidence + agreement + price gate passes
     DP --> DP: Documents updated; gate still incomplete
     LI --> VD: next_verification_due reached
-    VD --> LI: Still Available; renew +3 months
+    VD --> LI: Still Available with valid current evidence; renew +3 months
+    VD --> DP: Review Documents; rebind or renew evidence
+    LI --> DP: Verification outcome Review Documents
+    OM --> DP: Verification outcome Review Documents
     VD --> OM: Temporarily Unavailable; future date required
     VD --> PR: Re-price
     VD --> WD: Withdrawn / Sold Elsewhere
@@ -36,3 +41,10 @@ stateDiagram-v2
     AV --> LI: Buyer closing abandoned; availability returns Available
     WD --> DP: Manager reactivation when price present
     WD --> PR: Manager reactivation when price absent
+
+    note right of LI
+        Commercial readiness is checked separately.
+        Blank lifecycle is not clearance.
+        Private packet does not block internal matching.
+        No public publishing action exists.
+    end note

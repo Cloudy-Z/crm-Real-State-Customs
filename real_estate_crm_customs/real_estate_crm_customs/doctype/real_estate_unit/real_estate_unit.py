@@ -1,4 +1,6 @@
 import re
+import hashlib
+from decimal import Decimal, InvalidOperation
 
 import frappe
 from frappe import _
@@ -43,7 +45,14 @@ def is_listed_for_rent(listing_purpose):
 
 AREA_FIELDS = ("bua", "land_area", "garden_area", "roof_area", "terrace_area")
 COUNT_FIELDS = ("bedrooms", "bathrooms", "number_of_floors")
-FINANCIAL_INPUT_FIELDS = ("paid", "over_price", "remaining", "over_is_gross")
+FINANCIAL_INPUT_FIELDS = (
+    "paid", "over_price", "remaining", "over_is_gross", "over_type",
+    "maintenance_included", "paid_maintenance", "remaining_maintenance",
+)
+FINANCIAL_OUTPUT_FIELDS = (
+    "over_net", "over_gross", "down_payment", "property_tax", "commission",
+    "total_price_net", "total_at_contract", "total_selling_price", "total_gross", "total_maintenance",
+)
 OWNER_PRE_PRICE_LISTING_STATUSES = {"Pricing Requested", "Price Proposed"}
 OWNER_WORKFLOW_CONTROLLED_FIELDS = {
     "pricing_method",
@@ -80,8 +89,10 @@ class RealEstateUnit(Document):
         sync_unit_category(self)
         if self.is_new() or self.has_value_changed("delivery_date"):
             set_delivery_status(self)
-        if self.is_new() or any(self.has_value_changed(fieldname) for fieldname in FINANCIAL_INPUT_FIELDS + ("listing_purpose",)):
+        validate_financial_mutation(self)
+        if self.is_new() or any(self.has_value_changed(fieldname) for fieldname in FINANCIAL_INPUT_FIELDS):
             set_financial_values(self)
+        initialize_owner_intake(self)
 
     def before_insert(self):
         set_dynamic_defaults(self)
@@ -92,15 +103,49 @@ class RealEstateUnit(Document):
         if not self.sku:
             self.sku = generate_unit_sku(self)
 
+    def after_insert(self):
+        from real_estate_crm_customs.inventory_readiness import attach_inventory_evidence
+        attach_inventory_evidence(self)
+        if self.get("owner_lead") and not unit_mutation_active() and not getattr(frappe.flags, "in_migrate", False):
+            from real_estate_crm_customs.owner_workflow import initialize_imported_owner_unit
+            initialize_imported_owner_unit(self)
+
+    def on_update(self):
+        from real_estate_crm_customs.inventory_readiness import attach_inventory_evidence
+        attach_inventory_evidence(self)
+
     def validate(self):
         validate_closing_state_mutation(self)
         validate_owner_listing_mutation(self)
         validate_unit(self)
+        from real_estate_crm_customs.inventory_readiness import validate_inventory_evidence
+        validate_inventory_evidence(self)
+
+
+def initialize_owner_intake(doc):
+    """Ordinary inserts cannot claim listing approval or workflow availability."""
+    if not doc.is_new():
+        return
+    if doc.get("status") not in (None, "", "Available"):
+        frappe.throw(_("New Units must start Available; closing is managed by the workflow."), frappe.PermissionError)
+    if not doc.get("owner_lead") or unit_mutation_active():
+        return
+    doc.pricing_method = doc.get("pricing_method") or "Owner Price"
+    validate_rental_rates(doc)
+    sale_ok = not is_listed_for_sale(doc.get("listing_purpose")) or float(doc.get("total_selling_price") or 0) > 0
+    rent_ok = not is_listed_for_rent(doc.get("listing_purpose")) or float(doc.get("rental_monthly_rate") or doc.get("rental_daily_rate") or 0) > 0
+    doc.listing_status = "Documents Pending" if doc.pricing_method == "Owner Price" and sale_ok and rent_ok else "Pricing Requested"
+    # No caller-provided verification or approval evidence on an ordinary insert.
+    for fieldname in OWNER_WORKFLOW_CONTROLLED_FIELDS - {"pricing_method", "listing_status"}:
+        if doc.get(fieldname):
+            frappe.throw(_("Use the guided Owner workflow to set listing approvals or legal evidence."), frappe.PermissionError)
 
 
 def set_dynamic_defaults(doc):
     if not doc.status:
         doc.status = "Available"
+    if doc.is_new() and doc.get("owner_lead") and not unit_mutation_active():
+        doc.listing_purpose = default_listing_purpose(doc.get("owner_lead"))
     if doc.meta.has_field("listing_purpose") and not doc.get("listing_purpose"):
         doc.listing_purpose = default_listing_purpose(doc.get("owner_lead"))
     if not doc.area_uom:
@@ -126,6 +171,12 @@ def _lead_has_owner_intent():
 
 def set_parent_projections(doc):
     if not doc.project:
+        doc.master_compound = None
+        previous = doc.get_doc_before_save() if not doc.is_new() else None
+        if previous and previous.get("project"):
+            doc.developer = None
+            if doc.get("destination") == previous.get("destination"):
+                doc.destination = None
         return
     compound = frappe.db.get_value(
         "Real Estate Project",
@@ -135,6 +186,10 @@ def set_parent_projections(doc):
     )
     if not compound:
         frappe.throw(_("Compound {0} was not found.").format(doc.project), frappe.DoesNotExistError)
+    for field in ("developer", "destination"):
+        if (doc.get(field) and doc.get(field) != compound.get(field)
+                and (doc.is_new() or doc.has_value_changed(field))):
+            frappe.throw(_("Unit {0} conflicts with the selected Compound.").format(field), frappe.ValidationError)
     doc.developer = compound.get("developer")
     doc.destination = compound.get("destination")
     if doc.meta.has_field("master_compound"):
@@ -166,27 +221,58 @@ def set_delivery_status(doc):
 
 
 def set_financial_values(doc):
-    if not is_listed_for_sale(doc.get("listing_purpose")):
-        # A rent-only Unit has no sale price; keep the inputs and clear derived totals at zero.
-        for fieldname in ("paid", "over_price", "remaining"):
-            if doc.get(fieldname) in (None, ""):
-                doc.set(fieldname, 0)
+    # Frappe Currency columns can materialize an absent amount as zero. Presence
+    # must be explicit; neither those zeros nor a legacy price establish a quote.
+    sale_inputs = {field: doc.get(field) for field in ("paid", "over_price", "remaining")}
+    supplied = any(value not in (None, "", 0, "0", "0.0", "0.00") for value in sale_inputs.values())
+    if not supplied:
+        sale_inputs = dict.fromkeys(sale_inputs)
+    over_type = doc.get("over_type")
+    # Historical clients still submit the Check; an explicit change must work
+    # even when a previous save has populated the newer Select.
+    if not doc.is_new() and doc.has_value_changed("over_is_gross") and not doc.has_value_changed("over_type"):
+        over_type = "Gross" if doc.get("over_is_gross") in (1, "1", True) else "Net"
     try:
         values = calculate_unit_financials(
-            paid=doc.get("paid"),
-            over_price=doc.get("over_price"),
-            remaining=doc.get("remaining"),
-            over_is_gross=bool(doc.get("over_is_gross")),
+            **sale_inputs,
+            over_is_gross=doc.get("over_is_gross"),
+            over_type=over_type,
+            maintenance_included=doc.get("maintenance_included"),
+            paid_maintenance=doc.get("paid_maintenance"),
+            remaining_maintenance=doc.get("remaining_maintenance"),
             precision=2,
         )
     except UnitFinancialError as exc:
         frappe.throw(_(str(exc)), frappe.ValidationError)
+    if not any((values.get(field) or 0) > 0 for field in ("paid", "over_price", "remaining")):
+        for field in FINANCIAL_OUTPUT_FIELDS:
+            if field != "total_maintenance":
+                values[field] = None
+    doc.over_type = over_type or ("Gross" if doc.get("over_is_gross") in (1, "1", True) else "Net")
+    doc.over_is_gross = int(doc.over_type == "Gross")
+    doc.sale_price_set = int(values["total_selling_price"] is not None)
     for fieldname, value in values.items():
-        doc.set(fieldname, float(value))
+        doc.set(fieldname, float(value) if value is not None else None)
+
+
+def validate_financial_mutation(doc):
+    if doc.is_new():
+        return
+    previous = doc.get_doc_before_save()
+    financial_changed = _changed(doc, *(FINANCIAL_INPUT_FIELDS + FINANCIAL_OUTPUT_FIELDS + ("sale_price_set",)))
+    if previous and (previous.get("status") in ("Sold", "Rented") or previous.get("sold_interest")) and financial_changed:
+        frappe.throw(_("Historical closed Unit financials cannot be rewritten."), frappe.PermissionError)
+    if not _changed(doc, *FINANCIAL_INPUT_FIELDS) and _changed(doc, *(FINANCIAL_OUTPUT_FIELDS + ("sale_price_set",))):
+        frappe.throw(_("Financial totals are calculated from the financial inputs."), frappe.PermissionError)
 
 
 def validate_unit(doc):
     validate_new_unit_completeness(doc)
+    validate_owner_immutability(doc)
+    if not doc.is_new() and doc.has_value_changed("sku"):
+        frappe.throw(_("Issued Unit SKUs cannot be changed."), frappe.PermissionError)
+    if doc.is_new() or _changed(doc, "project", "destination", "developer", "physical_unit_type"):
+        validate_unit_location(doc)
     if doc.is_new() or _changed(doc, "inventory_type", "paid"):
         validate_inventory_type(doc)
     if doc.is_new() or _changed(doc, "inventory_type", "owner_lead"):
@@ -202,7 +288,7 @@ def validate_unit(doc):
         "rental_daily_rate",
     ):
         validate_listing_purpose(doc)
-    if doc.is_new() or _changed(doc, "project", "unit_number"):
+    if doc.is_new() or _changed(doc, "project", "destination", "unit_number", "unit_identity_key"):
         validate_unit_number(doc)
     if doc.is_new() or _changed(doc, "project", "physical_unit_type"):
         validate_physical_unit_type(doc)
@@ -216,6 +302,31 @@ def validate_unit(doc):
         "rental_daily_rate",
     ):
         validate_rental_rates(doc)
+
+
+def validate_owner_immutability(doc):
+    if doc.is_new() or not doc.has_value_changed("owner_lead"):
+        return
+    previous = doc.get_doc_before_save()
+    if previous and previous.get("owner_lead"):
+        frappe.throw(_("An assigned Unit Owner cannot be changed or cleared."), frappe.PermissionError)
+
+
+def validate_unit_location(doc):
+    if not doc.get("project"):
+        allowed = frappe.db.get_value("Real Estate Unit Type", doc.get("physical_unit_type"), "can_exist_outside_compound")
+        if allowed not in (1, "1", True):
+            frappe.throw(_("This Unit Type requires a Compound."), frappe.ValidationError)
+        if not doc.get("destination"):
+            frappe.throw(_("Standalone Units require an explicit Destination."), frappe.ValidationError)
+    elif not doc.get("destination") or not doc.get("developer"):
+        frappe.throw(_("The selected Compound must have a Destination and Developer."), frappe.ValidationError)
+    else:
+        project = frappe.db.get_value("Real Estate Project", doc.project, ["developer", "destination"], as_dict=True)
+        if not project or any(project.get(key) != doc.get(key) for key in ("developer", "destination")):
+            frappe.throw(_("Unit Developer and Destination must match the selected Compound."), frappe.ValidationError)
+    if doc.get("destination") and not frappe.db.exists("Real Estate Destination", doc.destination):
+        frappe.throw(_("Destination was not found."), frappe.DoesNotExistError)
 
 
 def validate_closing_state_mutation(doc):
@@ -275,8 +386,6 @@ def validate_new_unit_completeness(doc):
 def validate_inventory_type(doc):
     if doc.inventory_type not in INVENTORY_TYPES:
         frappe.throw(_("Inventory Type must be Resale, Primary, or International. For rentals, use Resale with Listing Purpose For Rent."))
-    if doc.inventory_type != "Resale" and (doc.get("paid") or 0) > 0:
-        frappe.throw(_("Paid is allowed only for Resale inventory."), frappe.ValidationError)
 
 
 def validate_owner_lead(doc):
@@ -302,13 +411,26 @@ def validate_owner_lead(doc):
 def validate_unit_number(doc):
     if not str(doc.get("unit_number") or "").strip():
         frappe.throw(_("Unit Number is mandatory."), frappe.ValidationError)
-    filters = {"project": doc.project, "unit_number": doc.unit_number}
+    doc.unit_number = str(doc.unit_number).strip()
+    scope_type = "Real Estate Project" if doc.get("project") else "Real Estate Destination"
+    scope = doc.get("project") or doc.get("destination")
+    if not scope:
+        frappe.throw(_("Select a Compound or a standalone Destination before assigning a Unit Number."))
+    # Serialize the legacy duplicate lookup too, until every historical identity
+    # has been reviewed/backfilled. The unique hash also protects new writes.
+    table = "tabReal Estate Project" if doc.get("project") else "tabReal Estate Destination"
+    frappe.db.sql(f"select name from `{table}` where name = %s for update", (scope,))
+    filters = {"project": doc.project, "unit_number": doc.unit_number} if doc.get("project") else {
+        "project": ["is", "not set"], "destination": doc.destination, "unit_number": doc.unit_number,
+    }
     duplicate = frappe.db.get_value("Real Estate Unit", filters, "name")
     if duplicate and duplicate != doc.name:
         frappe.throw(
-            _("Unit Number {0} already exists in Compound {1}.").format(doc.unit_number, doc.project),
+            _("Unit Number {0} already exists in {1} {2}.").format(doc.unit_number, scope_type, scope),
             frappe.ValidationError,
         )
+    identity = "\x1f".join((scope_type, scope, doc.unit_number.casefold()))
+    doc.unit_identity_key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
 def validate_physical_unit_type(doc):
@@ -321,7 +443,7 @@ def validate_physical_unit_type(doc):
     is_active = frappe.db.get_value("Real Estate Unit Type", doc.physical_unit_type, "is_active")
     if not is_active and (doc.is_new() or doc.has_value_changed("physical_unit_type")):
         frappe.throw(_("Select an active Unit Type."), frappe.ValidationError)
-    allowed = _allowed_unit_types(doc.project)
+    allowed = _allowed_unit_types(doc.project) if doc.get("project") else []
     master = doc.get("master_compound")
     if not allowed and master and master != doc.project:
         # A Phase without its own list follows its Parent Compound's Unit Types.
@@ -345,10 +467,22 @@ def _allowed_unit_types(project):
 
 
 def validate_non_negative_details(doc):
+    from decimal import Decimal, InvalidOperation
+
     for fieldname in AREA_FIELDS + COUNT_FIELDS + ("maintenance",):
         value = doc.get(fieldname)
-        if value not in (None, "") and float(value) < 0:
+        if value in (None, ""):
+            continue
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            frappe.throw(_("{0} must be a valid number.").format(doc.meta.get_label(fieldname)))
+        if not number.is_finite():
+            frappe.throw(_("{0} must be finite.").format(doc.meta.get_label(fieldname)))
+        if number < 0:
             frappe.throw(_("{0} cannot be negative.").format(doc.meta.get_label(fieldname)))
+        if fieldname in COUNT_FIELDS and number != number.to_integral_value():
+            frappe.throw(_("{0} must be a whole number.").format(doc.meta.get_label(fieldname)))
 
 
 def validate_listing_purpose(doc):
@@ -363,31 +497,30 @@ def validate_listing_purpose(doc):
             _("Only Resale units owned by an Owner lead can be listed for rent."),
             frappe.ValidationError,
         )
-    awaiting_agent_price = doc.get("listing_status") in OWNER_PRE_PRICE_LISTING_STATUSES
-    if (
-        is_listed_for_sale(purpose)
-        and not awaiting_agent_price
-        and float(doc.get("total_price_net") or 0) <= 0
-        and float(doc.get("price") or 0) <= 0
-    ):
-        frappe.throw(
-            _("A Unit listed for sale needs a sale price. Enter Paid, Over Price, and Remaining."),
-            frappe.ValidationError,
-        )
+    # Saving is deliberately independent of asking-price/readiness approval.
 
 
 def validate_rental_rates(doc):
-    monthly = float(doc.get("rental_monthly_rate") or 0)
-    daily = float(doc.get("rental_daily_rate") or 0)
-    if monthly < 0 or daily < 0:
-        frappe.throw(_("Rent amounts cannot be negative."), frappe.ValidationError)
+    from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+    rates = []
+    for fieldname in ("rental_monthly_rate", "rental_daily_rate"):
+        value = doc.get(fieldname)
+        try:
+            number = Decimal(str(value)) if value not in (None, "") else Decimal(0)
+        except (InvalidOperation, ValueError, TypeError):
+            frappe.throw(_("Rent amounts must be valid numbers."), frappe.ValidationError)
+        if not number.is_finite() or number < 0:
+            frappe.throw(_("Rent amounts must be finite and cannot be negative."), frappe.ValidationError)
+        try:
+            number = number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            frappe.throw(_("Rent amounts are out of range."), frappe.ValidationError)
+        if value not in (None, ""):
+            doc.set(fieldname, float(number))
+        rates.append(number)
+    monthly, daily = rates
     purpose = doc.get("listing_purpose") or LISTING_FOR_SALE
-    awaiting_agent_price = doc.get("listing_status") in OWNER_PRE_PRICE_LISTING_STATUSES
-    if is_listed_for_rent(purpose) and not awaiting_agent_price and monthly <= 0 and daily <= 0:
-        frappe.throw(
-            _("A Unit listed for rent needs a monthly rent or a daily rent."),
-            frappe.ValidationError,
-        )
     if not is_listed_for_rent(purpose) and (monthly > 0 or daily > 0):
         frappe.throw(
             _("Rent amounts are allowed only when Listing Purpose is For Rent or For Sale or Rent."),
@@ -397,7 +530,8 @@ def validate_rental_rates(doc):
 
 def generate_unit_sku(doc):
     if not doc.project:
-        frappe.throw(_("Compound is required before generating the unit SKU."))
+        # Reserved immutable standalone namespace; no mutable place/type name.
+        return f"STND-{get_next_sku_serial('STND'):08d}"
     if not doc.physical_unit_type:
         frappe.throw(_("Unit Type is required before generating the unit SKU."))
 
@@ -430,6 +564,13 @@ def format_floor(floor):
 
 
 def get_next_sku_serial(prefix):
+    from frappe.model.naming import getseries
+
+    # Frappe's Series row is locked for the transaction, unlike a MAX+1 query.
+    # Seed above issued legacy SKUs while holding that same row lock. A bounded
+    # collision check handles previously issued/manual identifiers safely.
+    key = prefix + "-"
+    serial = int(getseries(key, 8 if prefix == "STND" else 4))
     existing = frappe.db.sql(
         """
         select sku
@@ -440,11 +581,16 @@ def get_next_sku_serial(prefix):
         """,
         (f"{prefix}-%",),
     )
-    if not existing:
-        return 1
-    last_sku = existing[0][0] or ""
-    match = re.search(r"-(\d{4})$", last_sku)
-    return (int(match.group(1)) + 1) if match else 1
+    match = re.search(r"-(\d+)$", existing[0][0] or "") if existing else None
+    if match and int(match.group(1)) >= serial:
+        serial = int(match.group(1)) + 1
+        frappe.db.sql("update `tabSeries` set current = %s where name = %s", (serial, key))
+    width = 8 if prefix == "STND" else 4
+    for _attempt in range(5):
+        if not frappe.db.exists("Real Estate Unit", {"sku": f"{prefix}-{serial:0{width}d}"}):
+            return serial
+        serial = int(getseries(key, width))
+    frappe.throw(_("Unable to reserve a unique Unit SKU. Please retry."), frappe.ValidationError)
 
 
 def refresh_delivery_statuses():

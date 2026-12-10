@@ -15,7 +15,7 @@ sequenceDiagram
     FC->>Site: [post_model_sync] patches
     FC->>Site: fixtures (Custom Field on CRM Lead, User)
     FC->>Site: after_migrate -> sync_real_estate_crm_defaults()
-    Note over Site: statuses, property setters, client scripts,<br/>layouts, views, quick filters, Interest backfill
+    Note over Site: statuses, property setters, client scripts,<br/>layouts, views, validated choice/identity backfill<br/>matching boundary and indexes - no historical suggestions
     Dev->>FC: deploy CRM fork build SECOND (frontend assets)
     UI->>UI: hard refresh (Ctrl+Shift+R) / clear service worker
-    Dev->>UI: run the acceptance checklist of the release guide
+    Dev->>UI: Record actual checks and site acceptance in RELEASE_VALIDATION.md

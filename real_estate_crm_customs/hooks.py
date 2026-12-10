@@ -7,11 +7,20 @@ app_license = "mit"
 
 required_apps = ["crm"]
 
-after_install = "real_estate_crm_customs.install.after_install"
-after_migrate = "real_estate_crm_customs.install.after_migrate"
+after_install = [
+    "real_estate_crm_customs.install.after_install",
+    "real_estate_crm_customs.reverse_matching.initialize_matching",
+]
+after_migrate = [
+    "real_estate_crm_customs.install.after_migrate",
+    "real_estate_crm_customs.reverse_matching.initialize_matching",
+]
 
 scheduler_events = {
     "cron": {
+        "*/5 * * * *": [
+            "real_estate_crm_customs.reverse_matching.repair_suggestions",
+        ],
         "0 * * * *": [
             "real_estate_crm_customs.api.update_all_lead_ages",
         ]
@@ -25,7 +34,33 @@ scheduler_events = {
 doc_events = {
     "CRM Lead": {
         "validate": "real_estate_crm_customs.api.guard_crm_lead_workflow",
+        "on_update": "real_estate_crm_customs.reverse_matching.on_lead_change",
+        "on_change": "real_estate_crm_customs.reverse_matching.on_lead_change",
     },
+    "Real Estate Unit": {
+        "after_insert": "real_estate_crm_customs.reverse_matching.on_unit_change",
+        "on_update": "real_estate_crm_customs.reverse_matching.on_unit_change",
+        "on_change": "real_estate_crm_customs.reverse_matching.on_unit_change",
+        "after_delete": "real_estate_crm_customs.reverse_matching.on_unit_delete",
+    },
+    "Lead Interest": {
+        "after_insert": "real_estate_crm_customs.reverse_matching.on_interest_change",
+        "on_update": "real_estate_crm_customs.reverse_matching.on_interest_change",
+        "on_change": "real_estate_crm_customs.reverse_matching.on_interest_change",
+        "after_delete": "real_estate_crm_customs.reverse_matching.on_interest_change",
+    },
+    "File": {
+        "on_update": "real_estate_crm_customs.reverse_matching.on_file_change",
+        "on_change": "real_estate_crm_customs.reverse_matching.on_file_change",
+        "after_delete": "real_estate_crm_customs.reverse_matching.on_file_change",
+    },
+}
+
+permission_query_conditions = {
+    "Real Estate Match Suggestion": "real_estate_crm_customs.reverse_matching.suggestion_query_conditions",
+}
+has_permission = {
+    "Real Estate Match Suggestion": "real_estate_crm_customs.reverse_matching.has_suggestion_permission",
 }
 
 fixtures = [
@@ -39,6 +74,7 @@ fixtures = [
                     "CRM Lead-real_estate_section",
                     "CRM Lead-party_type",
                     "CRM Lead-owner_intent",
+                    "CRM Lead-investor",
                     "CRM Lead-whatsapp_number",
                     "CRM Lead-selection_tier",
                     "CRM Lead-buyer_requirements_section",

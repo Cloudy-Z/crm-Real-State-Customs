@@ -1,0 +1,109 @@
+{
+ "actions": [],
+ "allow_import": 0,
+ "autoname": "prompt",
+ "creation": "2026-12-10 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "kind",
+  "unit",
+  "covered",
+  "fingerprint",
+  "enabled_since",
+  "baseline_epoch",
+  "unit_cursor",
+  "request_cursor",
+  "suggestion_cursor",
+  "repair_phase",
+  "last_completed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Control\nUnit",
+   "reqd": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "unit",
+   "fieldtype": "Link",
+   "label": "Unit",
+   "options": "Real Estate Unit",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "covered",
+   "fieldtype": "Check",
+   "label": "Covered",
+   "default": "0",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "fingerprint",
+   "fieldtype": "Data",
+   "label": "Fingerprint",
+   "read_only": 1
+  },
+  {
+   "fieldname": "enabled_since",
+   "fieldtype": "Datetime",
+   "label": "Enabled Since",
+   "read_only": 1
+  },
+  {
+   "fieldname": "baseline_epoch",
+   "fieldtype": "Data",
+   "label": "Baseline Epoch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "unit_cursor",
+   "fieldtype": "Data",
+   "label": "Unit Cursor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "request_cursor",
+   "fieldtype": "Data",
+   "label": "Request Cursor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "suggestion_cursor",
+   "fieldtype": "Data",
+   "label": "Suggestion Cursor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "repair_phase",
+   "fieldtype": "Select",
+   "label": "Repair Phase",
+   "options": "Suggestions\nRequests",
+   "default": "Suggestions",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_completed_at",
+   "fieldtype": "Datetime",
+   "label": "Last Completed At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-10 16:18:00.000000",
+ "modified_by": "Administrator",
+ "module": "Real Estate CRM Customs",
+ "name": "Real Estate Matching State",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 0
+}

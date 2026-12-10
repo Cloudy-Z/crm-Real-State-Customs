@@ -1,42 +1,58 @@
-# December acceptance checklist — not run against an implementation
+# December release acceptance checklist
 
-Use this after implementing the [December design](README.md). Run it on a clean v16 site and on a copy of a site upgraded from the October release. Use an ordinary sales agent as well as a manager. Record branch SHAs, site version, user role and observed result for each case. A successful docs check does not count as a product test.
+Run these cases against the [current December contract](README.md), on a fresh v16 site and an upgraded October-site copy. Record backend/portal SHAs, site version, role, expected result and observed result in [release validation](../../RELEASE_VALIDATION.md). Unchecked cases are required acceptance work, not successful test claims. Use an ordinary agent, a manager and permission-restricted users.
 
-## Buyer and Interest
+## Buyer criteria and guided actions
 
-- [ ] Add Investor to a Buyer. It is filterable, survives refresh and changes neither role nor status. Test Fast Selling on the approved record; do not introduce a Seller role.
-- [ ] Start an Interested call. Enter preferences before choosing Next Action. No picker button submits the form. Submit once; a retry does not duplicate the Interest or Event.
-- [ ] Select Buy, then Rent. Rent shows monthly rent budget and selects rent-compatible inventory; purchase budgets do not survive as rental criteria. Switch back and verify that foreign-currency or missing facts are not described as affordable.
-- [ ] In the requirement block check this order: Unit Category, Inventory Type, Unit Type, Destination, Developer, Compound, Finishing Status, Delivery Date, No. of Beds, Nanny. No duplicate Brokerage Request section. With no suitable Units the agent can still save a request. Historical Brokerage and Outsource rows remain readable.
-- [ ] Choose two Unit Categories with different types. Remove one category; only its incompatible types disappear. A stale response from the prior selection must not restore them. A crafted invalid category/type pair fails server validation.
-- [ ] Choose two Destinations with different developers and Compounds, including a Developer present in both. Only valid combinations appear. Removing one destination keeps valid choices in the other. Selecting a Compound lifts the correct parents; a Phase cannot accidentally match a sibling Phase.
-- [ ] Save a requirement with several valid places and types. Reopen it and Smart Match: the same choices remain, and a Unit earns credit once per criterion, not once per selected option. A Unit outside an explicit allowed location does not become an automatic suggestion.
-- [ ] Test minimum bedrooms and required Nanny, then leave each unspecified. Unknown is not zero or false. Non-property International requests require their existing information but never generate Unit suggestions. Test an International real-estate request with correct, different and missing country.
+- [ ] Investor is Buyer-only; Fast Selling is Unit-only. Neither changes role, status, priority or score. No Seller role or Owner Fast Selling input appears.
+- [ ] Enter criteria before Next Action. Picker, chip removal, suggestions and upload buttons never submit the parent form. Final submit remains atomic; retries create no duplicate Interests/Events.
+- [ ] Verify Category Buy/Rent, then Unit Category, Inventory Type, Unit Type, Destination, Developer, Compound, Finishing Status, Delivery Date, No. of Beds and Nanny. No duplicate Brokerage section or competing Lead Data criteria. Save an unmet request and read historical Brokerage/Outsource rows.
+- [ ] Rent maps to Resale/monthly budget, not purchase budgets. Both excludes International. Unknown financing and different currencies earn no affordability credit.
+- [ ] Add/remove multiple type/category and destination/developer/Compound alternatives without losing siblings. A Compound resolves its actual parents. Stale lookup responses cannot restore removed choices; invalid/inaccessible relations fail server checks.
+- [ ] Discovery, Requested edit and picker reopen the same choices. Specific child replacement and explicit keep-broad work. Empty arrays clear; omission preserves. Scalar fallback never chooses an arbitrary branch and no Cartesian product forms. Separate requests express type/location pairing restrictions.
+- [ ] Parent Compound includes Phases; one Phase excludes siblings. Units outside all explicit choices fail forward/reverse matching and final binding. Each score dimension counts once.
+- [ ] Test blank/zero/minimum beds and Any/Required Nanny. Unknown does not meet explicit beds/Nanny. International Real Estate needs exact verified Destination Country; missing/wrong country and other subtypes never match Units.
 
-## Unit, Owner and price
+## Unit identity and intake context
 
-- [ ] Save one compound-bound Unit with a Compound or Phase. Its Developer and Destination match the project's values. Omitting the required Compound, supplying conflicting links or trying to select a Buyer as Owner fails in the UI and via the API.
-- [ ] Save an approved standalone type in a Destination with neither Developer nor Compound. No dummy master is created. Two simultaneous imports get different SKUs; later changing a link does not rename a Unit. Test same Unit Number across two Destinations and duplicate number within the agreed scope.
-- [ ] Verify Floor and Floors separately, all five area fields with their unit of measure, Baths, Driver, Storage and Parking. Availability is visible on the general Unit form but is not a manual substitute for a workflow action.
-- [ ] Create an Owner Price Unit without a figure. It saves and produces one price follow-up, not a documents approval. Complete that action and verify that a second save or retry creates no duplicate. Agent Pricing still requires proposal and Owner decision. Repeat for sale only, rent only and dual purpose.
-- [ ] From Owner Add Property, the Owner comes from the current Lead and cannot be switched. Try another Owner through Desk, API, bulk edit and Data Import on an already owned Unit: reject reassignment. No hidden Listing Purpose or Status input may override the trusted context.
-- [ ] Confirm Listing Purpose is absent from portal and Desk forms, cards, quick entry, columns, filter menus and existing saved views. Historical rent-only and dual-purpose Units keep their values, offers and closing outcomes. Owner intake omits Availability; the general Unit form retains it.
-- [ ] Blank price displays as unknown, not free. Test zero, negative amounts, unrelated unpriced edits, sale-only, rent-only and gross-over calculations. A supplied invalid amount is rejected; a historical priced Unit is not repriced by a status-only save.
+- [ ] Compound/Phase Units use canonical geography. Missing required Compound, conflicting parents, inactive type and Buyer-as-Owner fail through portal, Desk, API and import.
+- [ ] Eligible standalone types save with Destination and no Developer/Compound. Verify configured land, gas station and school identities. Removing Compound clears stale projections and requires explicit standalone geography; no dummy master is made.
+- [ ] Concurrent creates/imports get distinct SKUs. Standalone uses STND. Duplicate Unit Number in project or standalone Destination fails, while another scope can reuse it. Issued SKUs cannot be edited or renamed after criteria changes.
+- [ ] Verify Floor versus Number of Floors, five areas/Area Unit, Baths, Driver, Storage, Parking, Fast Selling and room applicability/confirmation. Unknown counts can save but applicable unconfirmed counts prevent commercial readiness.
+- [ ] Owner intake locks current Owner/Resale source and omits Availability; crafted Owner/source/status fails. General form shows workflow-controlled Availability. Desk/API/bulk edit/import cannot change or clear an assigned Owner; first assignment remains validated.
+- [ ] Listing Purpose is absent from forms, quick entry, lists, cards, picker/filter menus and affected saved views. Stored rental/dual-purpose values, offers and closing outcomes survive. Later Owner intent changes do not rewrite existing Units.
 
-## Internal listing, website publication and evidence
+- [ ] Add Property from its direct entry and from an existing open Add Property action uses the same atomic path, requires Interested Owner qualification and creates one intake/successor. Another open Lead action blocks creation; retries remain idempotent.
 
-- [ ] Saving a Unit does not publish it. Owner listing still requires the appropriate price, private ownership proof, private ID and signed private listing agreement. Lack of a website photo alone must not block an otherwise eligible internal Owner listing.
-- [ ] Off-plan, confirmed no installments: a floor plan is required; photos and payment sheet are not. With installments outstanding, removing the sheet blocks publication even with a plan. Unknown installment state is not treated as fully paid.
-- [ ] Ready today or already ready: require at least one approved photo in addition to the floor plan and any required payment sheet. Test a Unit whose delivery date passes overnight without a form save.
-- [ ] A general Compound master plan is not a Unit layout. A broken attachment, an attachment belonging to a different Unit, a private legal file used as a photo, or a filename without an accessible authorized File does not satisfy publication.
-- [ ] Verify Guest can see only allowed listing fields and approved public derivatives. No raw payment sheet, Owner personal details/ID, title, contract or private file URL appears in page content or responses. Test an unpublished Unit by opening its previous URL directly.
-- [ ] Withdraw, reserve or sell a published Unit; remove a required file; expire the internal listing grace period. Verify each makes the listing unavailable, including cached responses at the website destination. Failed publication must not erase the CRM Unit.
+## Initial prices and formulas
 
-## Automatic suggestions and release checks
+- [ ] Unpriced Owner Price saves through guided intake, Desk, API and import as Pricing Requested with one Price Decision — Collect Owner Price successor. It is not Agent Pricing/Documents Pending. Retry creates no duplicate action/Event.
+- [ ] Collect Owner Price offers Owner Set Price, Re-price and Declined, not Accepted without a proposal. Applicable figures are required for Documents Pending. Re-price switches to Agent Pricing. Repeat sale, rent and dual-purpose cases.
+- [ ] Agent Pricing can start with/without an indicative figure but still needs proposal/basis and Owner decision. Proposal alone is not live approval. Priced Owner Price routes directly to Documents Collection.
+- [ ] Blank sale inputs remain unknown, not free. Reject malformed, negative and non-finite figures. Test zero, positive monthly/daily rent, sale-only and dual-purpose rules.
+- [ ] Paid 1,000,000 + Remaining 2,000,000 + Net Over 200,000 yields Original 3,000,000, tax 25,000, commission 80,000, Gross Over 305,000, Down 1,305,000 and Total Selling Price 3,305,000. Gross input 305,000 reconciles to the same values.
+- [ ] Include Paid Maintenance 50,000: Down is 1,355,000 and Total Selling Price 3,355,000. Remaining Maintenance never increases either. Test Gross rounding residuals, old over_is_gross compatibility and too-small Gross Over rejection.
+- [ ] Status-only saves/migration preserve totals. Direct output edits fail. Sold/Rented financial history and signed contract evidence remain immutable.
 
-- [ ] Create a qualifying Buyer request first, then add a matching Unit from the portal, Desk, API and import. Once eligible, each produces exactly one actionable suggestion per compatible request. A saved but unpriced Unit becomes a candidate after the missing price and approvals are recorded.
-- [ ] A repeated job, two workers or a replay after a partial failure still creates one pair. A rolled-back Unit insert produces no suggestion. Import more records than one picker page; confirm later eligible requests are considered.
-- [ ] No suggestions for inactive or terminal requirements, a non-interested Buyer, mismatched Buy/Rent or country, reserved Units, expired listings, or Units already linked to that Buyer for the same deal. An agent without access cannot see a row, a badge count or a Buyer name through the Unit.
-- [ ] A suggestion alone changes no Interest or Lead status, counters, events or offers. Choosing it in the guided action rechecks access and availability; a Unit reserved by someone else after the suggestion is rejected. Dismissing it does not mark the Buyer Not Interested.
-- [ ] Install app-owned metadata and migrate twice. Existing SKUs, single-value criteria, legacy request labels, `*_set` flags, saved view preferences, signed contracts and per-Unit rental purpose survive. Incomplete historical records are reported without blocking migrate.
-- [ ] Run backend policy/schema tests, portal unit tests, lint and build. Then run the V16 staging cases above with workers and the daily jobs enabled. Deploy the backend and migrate before rolling out the portal; record actual results in both agent guides and the technical guide.
+## Approval, commercial readiness and private packet
+
+- [ ] Owner Listed requires applicable prices, private proof/ID and signed private agreement. Missing packet media alone does not block internal listing/readiness. Save and Owner approval alone are not commercial clearance.
+- [ ] Readiness requires Available, complete structure/type/geography, positive area/transaction price, confirmed applicable rooms and live Owner gate. Primary/historical Units also pass it. Blank Owner lifecycle, expired agreement/evidence and overdue verification fail new matching/binding.
+- [ ] Check ready/missing separately from packet_ready/packet_missing. Unknown installments and missing layout/sheet/photo may leave an otherwise complete Unit commercially ready and forward/reverse-matchable.
+- [ ] Packet always needs a Unit layout. Outstanding installments or positive Remaining need a sheet/consistent Outstanding declaration. Unknown is not settled. Delivery today or earlier needs photo; test date change without save.
+- [ ] Accept only distinct private Unit/field-specific Files with valid content/type. Reject corrupt/mislabeled content, duplicate URL rows, another Unit/field, public/remote URLs, legal aliases and generic Compound plans. Current-user staged uploads are claimed once under lock, including concurrent attempts.
+- [ ] Legal proof/ID/agreement remain private and correctly Unit-bound. Readiness returns reasons only. No Guest endpoint, public website/feed, derivatives, publish state/action or raw private URL is introduced.
+
+- [ ] Availability Verification Still Available rejects expired, missing or wrongly bound legal evidence. Review Documents returns the Unit to Documents Pending with one Listing Documents successor; rebind/renew evidence there, then approve and regain readiness. Optional packet files remain separate.
+
+## Reverse suggestions and release operations
+
+- [ ] Create open Interested Buyer request, then eligible inventory from portal, Desk, API and import. After commit one pair appears for a numeric Good-or-better score (65) with scored reasons. Unpriced/unapproved Units wait for commercial readiness; missing packet does not suppress them.
+- [ ] Replays/concurrent workers keep one pair. Rollback creates no actionable work. More than a page of requests uses durable cursors; interrupted jobs resume without skipped later requests.
+- [ ] Install/migrate initializes indexes/boundary without matching old stock or messaging. Five-minute repair silently baselines untouched history; meaningful changes activate it. Views/counters alone do not activate old Units.
+- [ ] Request edits/fulfillment/cancellation/replacement/deletion, qualification changes, Unit changes and expiry invalidate stale pairs. Repair covers lost jobs/direct updates without modified timestamps. Reads recheck eligibility.
+- [ ] Exclude incompatible deal/origin/country, unmet hard choices/beds/Nanny, unscored/below-Good pairs, daily-only rent and already-linked Buyer/deal Units. Users without both-side/related-Owner access see no suggestion row, name or count.
+- [ ] A suggestion changes no Interest/Lead status, counter, reservation, offer or Event. Review opens scoped Match Requested Unit; final submit rejects stale reservation/edited request before fulfillment. Manual route remains available. Dismissal affects only the suggestion.
+- [ ] Fresh v16 CRM install adds only missing Email Template fields and leaves core reference_doctype untouched. Owner price/document actions that trigger nested Lead rollup complete without TimestampMismatch. Record real results centrally rather than inferring them from pure tests.
+- [ ] Migrate twice; preserve SKUs, totals, purpose, legacy labels, presence flags, contracts and unrelated views. Log unresolved history without inventing geography, room confirmation, installments, evidence or approval.
+- [ ] Run backend policy/schema tests, strict JSON parse, Python compile, portal unit tests, changed-file lint, build and diff checks. Record actual counts/results in release validation. Run real-site migrations, File permissions, workers, jobs and browser cases separately. Backend migrate precedes portal rollout/hard refresh.

@@ -14,6 +14,47 @@ DEFAULT_UNIT_TYPES = {
 }
 UNIT_TYPE_ALIASES = {"Standalone Villa": "Villa"}
 
+# Exact master identities, never substring guesses on user-created type names.
+STANDALONE_UNIT_TYPES = frozenset({
+    "Residential Land", "Commercial Land", "Administrative Land", "Industrial Land",
+    "Agricultural Land", "Tourism Land", "Mixed-Use Land", "Coastal Land",
+    "Hotel Development Land", "Educational Land", "Medical Land", "Logistics Land",
+    "Investment Land", "Recreational Land", "Infrastructure Land", "Desert Land",
+    "Farm Land", "Development Plot", "Subdivided Plot", "Large Development Parcel",
+    "Tourism Development Land", "Gas Station", "Petrol Station", "Private School",
+    "International School", "Language School", "Public School", "Vocational School",
+    "School Building", "Religious School",
+})
+
+
+def unit_type_intake_defaults(type_name, category=None):
+    """Defaults for new masters; a manager can later change either flag."""
+    return {
+        "can_exist_outside_compound": int(type_name in STANDALONE_UNIT_TYPES),
+        "room_counts_applicable": int(category == "Residential" or type_name in DEFAULT_UNIT_TYPES),
+    }
+
+
+def ensure_unit_intake_type_defaults():
+    """Run once at install/upgrade, not on every migrate (preserve configuration)."""
+    if not frappe.db.exists("DocType", "Real Estate Unit Type"):
+        return 0
+    meta = frappe.get_meta("Real Estate Unit Type")
+    if not all(meta.has_field(field) for field in ("can_exist_outside_compound", "room_counts_applicable")):
+        return 0
+    changed = 0
+    from real_estate_crm_customs.unit_taxonomy import DEFAULT_UNIT_CATEGORIES
+    categories = {name: category for category, _code, types in DEFAULT_UNIT_CATEGORIES for name, _abbr in types}
+    for row in frappe.get_all("Real Estate Unit Type", fields=["name", "unit_category", "can_exist_outside_compound", "room_counts_applicable"]):
+        if row.name not in categories and row.name not in DEFAULT_UNIT_TYPES:
+            continue
+        defaults = unit_type_intake_defaults(row.name, categories.get(row.name))
+        updates = {key: value for key, value in defaults.items() if row.get(key) != value}
+        if updates:
+            frappe.db.set_value("Real Estate Unit Type", row.name, updates, update_modified=False)
+            changed += 1
+    return changed
+
 
 def ensure_default_unit_types():
     if not frappe.db.exists("DocType", "Real Estate Unit Type"):
@@ -27,6 +68,7 @@ def ensure_default_unit_types():
                 "unit_type_name": name,
                 "abbreviation": abbreviation,
                 "is_active": 1,
+                **unit_type_intake_defaults(name, "Residential"),
             }
         ).insert(ignore_permissions=True)
 
@@ -101,6 +143,7 @@ def ensure_default_unit_categories():
                     "unit_category": category_name,
                     "abbreviation": abbreviation,
                     "is_active": 1,
+                    **unit_type_intake_defaults(type_name, category_name),
                 }
             ).insert(ignore_permissions=True)
             result["unit_types"] += 1

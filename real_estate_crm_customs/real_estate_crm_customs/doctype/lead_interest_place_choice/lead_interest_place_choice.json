@@ -1,0 +1,56 @@
+{
+ "doctype": "DocType",
+ "name": "Lead Interest Place Choice",
+ "module": "Real Estate CRM Customs",
+ "istable": 1,
+ "editable_grid": 1,
+ "allow_import": 0,
+ "track_changes": 0,
+ "field_order": [
+  "destination",
+  "developer",
+  "project",
+  "keep_broad"
+ ],
+ "fields": [
+  {
+   "fieldname": "destination",
+   "label": "Destination",
+   "fieldtype": "Link",
+   "options": "Real Estate Destination",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "developer",
+   "label": "Developer",
+   "fieldtype": "Link",
+   "options": "Property Developer",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "project",
+   "label": "Compound / Phase",
+   "fieldtype": "Link",
+   "options": "Real Estate Project",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "keep_broad",
+   "label": "Keep Unrestricted Parent",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "Explicitly retain this broad alternative when selecting a narrower child."
+  }
+ ],
+ "permissions": [],
+ "links": [],
+ "actions": [],
+ "states": [],
+ "engine": "InnoDB",
+ "creation": "2026-12-10 14:00:00.000000",
+ "modified": "2026-12-10 14:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "sort_field": "idx",
+ "sort_order": "ASC"
+}

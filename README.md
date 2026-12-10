@@ -12,25 +12,29 @@ This app owns the data model, business rules, workflow engine, Smart Match, migr
 | [AGENTS.md](AGENTS.md) | Rulebook and knowledge base for AI coding agents: invariants, file map, how to make changes safely, verification commands, incident lessons. |
 | [docs/diagrams/](docs/diagrams/) | Editable Mermaid sources for every diagram. |
 | [docs/proposals/owner_unit_workflow/](docs/proposals/owner_unit_workflow/seller_unit_workflow_design.md) | Implemented Owner Lead/Unit listing workflow contract and editable Mermaid diagrams. |
-| [December Buyer and Unit design](docs/proposals/2026-12-buyer-unit-intake/README.md) | Proposed only: dependent multi-select requirements, standalone Units, unpriced intake, website evidence and automatic Buyer suggestions. Includes editable Mermaid and a [staging checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md). |
+| [December Buyer and Unit contract](docs/proposals/2026-12-buyer-unit-intake/README.md) | Implemented working-tree rules: linked alternatives, standalone Units, optional initial prices, commercial readiness and separate private packet. Includes editable Mermaid and an [acceptance checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md). |
+| [Smart Match](docs/SMART_MATCH.md) | Forward matching, reverse suggestions and guided review. |
+| [Release validation](docs/RELEASE_VALIDATION.md) | Actual December commands/results, site acceptance and deployment status. |
 | [tools/compound_import/](tools/compound_import/IMPORT_GUIDE.md) | Converter and verifier for importing Destinations, Developers, Amenities, Compounds and Phases from a spreadsheet. |
 | [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md) | Early implementation notes (historical; the technical guide is current). |
 
 ## What it adds
 
 - **Buyer and Owner Leads.** `party_type` on CRM Lead is the only role field.
-- **Guided Buyer action cycle.** Call or WhatsApp first, then qualification, requirements, Smart Match, offers, meetings, showings and closing. Every action is recorded in one popup with one atomic submit and a required next action.
+- **Guided Buyer action cycle.** Call or WhatsApp first, then qualification, requirements, Smart Match, offers, meetings, showings and closing. Buyer actions use one popup and atomic submit; Next Action is required only when the workflow needs a successor.
 - **Independent Interests.** Each requirement or offered Unit is its own `Lead Interest`, with its own status, history and lock. The Lead status is a read-only summary of its Interests.
 - **Signed-contract closing.** Closing reserves the Unit. Contract Signed (reference and signed date required, private file optional) marks the Interest Closed Won and the Unit Sold or Rented.
 - **Inventory masters.** Units, Compounds (with Phases), Developers, Destinations, Unit Categories, Unit Types and Amenities, each with portal list and form pages and import support.
-- **Smart Match.** Ranks available Units against a requirement with explainable scores, Resale/Primary/Both scope, Buy/Rent deal type and dependent filters.
+- **Smart Match and internal suggestions.** Linked type/place alternatives, explicit beds/Nanny, domestic scope and verified International Real Estate country share forward/reverse policy. Suggestions require agent review; they never send offers automatically.
 - **Sale and Rent.** Units are listed For Sale, For Rent or both. Buyer Interests are Buy or Rent.
 - **Guided Owner listing workflow.** Initial qualification, full Unit intake, Owner-vs-agent pricing, private ownership/ID/agreement evidence, Listed gate and a three-month availability verification.
+- **December intake.** Unit-only Fast Selling, Buyer-only Investor, locked Owner/source intake, standalone-eligible types and optional price on either path. Missing Owner Price uses Collect Owner Price.
+- **Commercial readiness.** Live internal eligibility is separate from Owner approval and optional private packet completeness. No public website/feed/publishing action is included.
 - **Owner listing insights.** A Unit tracks changes/views and shows distinct active and total linked-Buyer counts in the portal.
 
 ## Requirements
 
-- Frappe Framework v16 (package metadata allows `>=15,<17`; v16 is the tested target).
+- Frappe Framework v16 (package metadata allows `>=15,<17`; v16 is the release target; current verification is recorded separately).
 - Frappe CRM fork `Cloudy-Z/crm-Real-State`, installed **before** this app.
 - Python 3.10 or later, and the Python dependency `phonenumbers` (declared in `pyproject.toml`).
 

@@ -93,6 +93,14 @@ class FakeFrappe:
     def throw(message, *_args, **_kwargs):
         raise FrappeError(str(message))
 
+    def get_doc(self, doctype, name):
+        if doctype == "Real Estate Unit":
+            return AttrDict(name=name, **self.db.units[name])
+        raise FrappeError("Unexpected document request")
+
+    def has_permission(self, doctype, ptype="read", doc=None):
+        return True
+
     def get_all(self, doctype, filters=None, fields=None, **_kwargs):
         if doctype == "Lead Interest":
             self.db.last_interest_filters = filters
@@ -165,7 +173,8 @@ def api_namespace(db=None, **overrides):
         "_parse_json_object": lambda value, _label: value or {},
         "_parse_json_list": lambda value: list(value or []),
         "_validate_requirement_relations": lambda snapshot: snapshot,
-        "_validate_inventory_interest": lambda _category, _units: None,
+        "_validate_inventory_interest": lambda _category, _units, **_kwargs: None,
+        "_assert_inventory_read_permission": lambda _unit: None,
     }
     namespace.update(overrides)
     return namespace
@@ -232,13 +241,19 @@ class RequirementPolicyBehaviorTests(unittest.TestCase):
 class InterestPayloadBehaviorTests(unittest.TestCase):
     def payload_function(self, db, **overrides):
         namespace = api_namespace(db, **overrides)
+        # evaluate_candidate loads current Phase parents lazily, as in a real request.
+        import sys
+        from unittest.mock import patch
+        context = patch.dict(sys.modules, {"frappe": namespace["frappe"]})
+        context.start()
+        self.addCleanup(context.stop)
         return extract_functions(API, {"_apply_interest_payload"}, namespace)["_apply_interest_payload"], namespace
 
     def test_mixed_inventory_uses_actual_unit_categories_and_independent_snapshots(self):
         db = FakeDB(
             units={
-                "R-100": {"inventory_type": "Resale", "project": "P-1", "destination": "D-1", "developer": "DEV-1"},
-                "P-200": {"inventory_type": "Primary", "project": "P-1", "destination": "D-1", "developer": "DEV-1"},
+                "R-100": {"physical_unit_type": "Apartment", "inventory_type": "Resale", "project": "P-1", "destination": "D-1", "developer": "DEV-1"},
+                "P-200": {"physical_unit_type": "Apartment", "inventory_type": "Primary", "project": "P-1", "destination": "D-1", "developer": "DEV-1"},
             },
             # It is deliberately a Primary old row for a Resale unit.  Dedup must
             # be by active (lead, unit), not by a caller's category assumption.
@@ -331,7 +346,7 @@ class InterestPayloadBehaviorTests(unittest.TestCase):
         }
         for label, unit in mismatches.items():
             with self.subTest(relation=label):
-                db = FakeDB(units={"U-1": unit})
+                db = FakeDB(units={"U-1": {"physical_unit_type": "Apartment", **unit}})
                 apply_payload, _ = self.payload_function(db)
                 with self.assertRaisesRegex(FrappeError, label):
                     apply_payload(AttrDict(name="LEAD"), {**payload, **configured[label]}, require_inventory_requirements=True)

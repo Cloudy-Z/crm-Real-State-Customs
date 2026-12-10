@@ -1,8 +1,8 @@
 ---
-title: Owner Lead / Unit listing workflow data model — implemented
+title: Owner Lead / Unit listing workflow data model — December contract
 ---
 erDiagram
-    CRM_LEAD ||--o{ REAL_ESTATE_UNIT : "owns via owner_lead (Owner only)"
+    CRM_LEAD ||--o{ REAL_ESTATE_UNIT : "owns via immutable assigned Owner link"
     CRM_LEAD ||--o{ LEAD_INTEREST : "Buyer only"
     REAL_ESTATE_UNIT ||--o{ LEAD_INTEREST : "linked Buyer interests"
     CRM_LEAD ||--o{ LEAD_ACTION_EXECUTION : "Owner lead actions"
@@ -14,6 +14,7 @@ erDiagram
 
     CRM_LEAD {
         select party_type "Buyer or Owner"
+        check investor "Buyer only"
         link status "read-only Buyer/Owner rollup"
         select interest_status "Owner qualification"
         int no_answer_consecutive_count
@@ -21,7 +22,13 @@ erDiagram
         select last_call_outcome
     }
     REAL_ESTATE_UNIT {
-        link owner_lead "Owner only"
+        link owner_lead "Owner only; fixed intake context"
+        check fast_selling "Unit only"
+        currency total_selling_price "actual selling projection"
+        select installments_status "private packet only"
+        attach unit_layout "private"
+        attach payment_sheet "private"
+        attach unit_photo "private"
         select status "Available/Reserved/Sold/Rented"
         select listing_status "Pricing/Documents/Listed/etc."
         select pricing_method "Owner Price / Agent Pricing"
@@ -41,7 +48,7 @@ erDiagram
     LEAD_ACTION_EXECUTION {
         select scope_type "Lead / Interest / Batch / Unit"
         select action_type "Call / Add Property / Agent Pricing / Price Decision / Listing Documents"
-        select purpose "Listing Intake / Price Proposal / Documents Collection / Availability Verification"
+        select purpose "Listing Intake / Price Proposal / Collect Owner Price / Documents Collection / Availability Verification"
         link unit
         link seller_lead "technical legacy name; UI Owner Lead"
     }

@@ -1,11 +1,17 @@
-%% Smart Match pipeline: get_smart_matched_units() -> get_available_units_for_selection()
-%% -> _score_property_match() in api.py.
+%% Shared policy: preference_policy.py, inventory_readiness.py, api.py and reverse_matching.py.
 flowchart TD
-    In["Interest requirements (or Lead defaults)<br/>+ agent filter overrides in the popup"] --> P["Build match profile<br/>category, search scope Resale / Primary / Both,<br/>deal type Buy / Rent, destination, unit category, unit type,<br/>compound, developer, finishing, budgets, delivery date"]
-    P --> V["Validate relations<br/>Compound belongs to Destination and Developer;<br/>Unit Type belongs to Unit Category"]
-    V --> H["Hard filters (never relaxed silently)<br/>status = Available; listing_purpose fits the deal type;<br/>inventory type in search scope; Rent only for Resale;<br/>Compound filter includes its Phases (master_compound)"]
-    H --> S["Score each Unit (weights)<br/>Destination 30, Budget 30, Unit Type 22,<br/>Compound 16, Developer 12, Delivery 12, Finishing 10<br/>score = weighted / applicable weight x 100"]
-    S --> B["Budget band (total price, or monthly rent for Rent)<br/>within = 1.0; up to 10% over = 0.75;<br/>up to 20% over = 0.45; more = 0; no price = unavailable"]
-    B --> Lv["Level: Excellent >= 85, Good >= 65,<br/>Possible >= 40, otherwise Alternative; Unscored if no criteria"]
-    Lv --> O["Sort by score desc, then price asc<br/>return reasons (max 4) and gaps (max 3) per card"]
-    O --> Sel["Agent multi-selects Units<br/>each becomes its own Matched Interest with the Unit's real category"]
+    IN["Exact scoped Interest snapshot or guided draft overrides"] --> V["Normalize linked type/place alternatives; validate relations and access"]
+    V --> H["Hard gates: commercial readiness, deal/origin, allowed alternatives, beds and Required Nanny"]
+    H --> GEO["Domestic scope Resale / Primary / Both; Rent is Resale only<br/>International Real Estate needs exact verified Country"]
+    GEO --> S["Score applicable dimensions once<br/>Destination 30, Budget 30, Unit Type 22, Compound 16<br/>Developer 12, Delivery 12, Finishing 10"]
+    S --> FIN["Unknown down-payment/installment financing: each entered budget weight 12, no credit<br/>Different currency cannot earn price credit; monthly rent cannot use daily rate"]
+    FIN --> BAND["Budget band: within 1.0, up to 10 percent over 0.75<br/>up to 20 percent over 0.45, otherwise zero"]
+    BAND --> LV["Excellent 85+, Good 65+, Possible 40+, Alternative<br/>Unscored when no scored criteria; return reasons and gaps"]
+    LV --> FW["Forward picker: rank within hard constraints<br/>Finishing/delivery remain score gaps unless strict mode"]
+    LV --> RV["Reverse: Interested Buyer, open active Requested property row<br/>Numeric score 65+ and actual reasons; unique persistent pair"]
+    RV --> REVIEW["Agent reviews suggestion; no automatic status, counters, messages or offers"]
+    FW --> SELECT["Select Units through the existing guided action"]
+    REVIEW --> SELECT
+    SELECT --> BIND["Final atomic binding rechecks locks, access, request, choices and live readiness"]
+    BIND --> OUT["Create Matched Interests; fulfill Requested row only in guided request matching"]
+    PK["Private packet completeness is separate; no public website work"] -.-> H

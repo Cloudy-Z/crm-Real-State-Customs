@@ -1,5 +1,7 @@
 # Research and audit notes (Seller/Unit workflow) — 27 Oct 2026
 
+> Historical audit only, recorded before the Owner implementation. Its old test counts, Seller limitations, status lists and code locations are not current release evidence. The [December contract](../2026-12-buyer-unit-intake/README.md), [technical guide](../../TECHNICAL_GUIDE.md), [Smart Match](../../SMART_MATCH.md) and [release validation](../../RELEASE_VALIDATION.md) supersede those findings. External references below are retained as original research notes, not reverified December sources.
+
 ## External sources (already read)
 - RESO DD 2.0 StandardStatus (https://dd.reso.org/DD2.0/Property/StandardStatus/): status reflects listing agent–seller contract; values Active, Active Under Contract, Canceled, Closed, Coming Soon, Delete, Expired, Hold, Incomplete, Pending, Withdrawn; adoption 96% (404/420 orgs).
 - NAR consumer guide (https://www.nar.realtor/the-facts/consumer-guide-what-goes-into-pricing-your-home): agent recommends list price using CMA/comps; "Do I have the final say on my asking price? Yes."

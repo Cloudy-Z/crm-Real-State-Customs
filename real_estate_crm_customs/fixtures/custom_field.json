@@ -40,6 +40,18 @@
  {
   "doctype": "Custom Field",
   "dt": "CRM Lead",
+  "fieldname": "investor",
+  "label": "Investor",
+  "fieldtype": "Check",
+  "insert_after": "owner_intent",
+  "depends_on": "eval:doc.party_type == 'Buyer'",
+  "in_standard_filter": 1,
+  "name": "CRM Lead-investor",
+  "description": "Buyer tag only; does not change role, qualification or workflow status."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "CRM Lead",
   "fieldname": "whatsapp_number",
   "label": "WhatsApp Number",
   "fieldtype": "Phone",
@@ -65,7 +77,12 @@
   "insert_after": "selection_tier",
   "depends_on": "eval:doc.party_type == 'Buyer'",
   "collapsible": 1,
-  "name": "CRM Lead-buyer_requirements_section"
+  "name": "CRM Lead-buyer_requirements_section",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -75,7 +92,12 @@
   "fieldtype": "Currency",
   "insert_after": "buyer_requirements_section",
   "depends_on": "eval:doc.party_type == 'Buyer'",
-  "name": "CRM Lead-buyer_budget"
+  "name": "CRM Lead-buyer_budget",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -86,7 +108,12 @@
   "options": "Real Estate Unit Type",
   "insert_after": "buyer_budget",
   "depends_on": "eval:doc.party_type == 'Buyer'",
-  "name": "CRM Lead-preferred_unit_type"
+  "name": "CRM Lead-preferred_unit_type",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -98,7 +125,12 @@
   "insert_after": "preferred_unit_type",
   "depends_on": "eval:doc.party_type == 'Buyer'",
   "name": "CRM Lead-preferred_destination",
-  "link_filters": "[[\"Real Estate Destination\",\"is_active\",\"=\",1]]"
+  "link_filters": "[[\"Real Estate Destination\",\"is_active\",\"=\",1]]",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -109,7 +141,12 @@
   "options": "Property Developer",
   "insert_after": "preferred_destination",
   "depends_on": "eval:doc.party_type == 'Buyer'",
-  "name": "CRM Lead-preferred_developer"
+  "name": "CRM Lead-preferred_developer",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -120,7 +157,12 @@
   "options": "Real Estate Project",
   "insert_after": "preferred_developer",
   "depends_on": "eval:doc.party_type == 'Buyer'",
-  "name": "CRM Lead-preferred_compound"
+  "name": "CRM Lead-preferred_compound",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -131,7 +173,12 @@
   "options": "\nCore & Shell\nSemi-Finished\nFully Finished",
   "insert_after": "preferred_compound",
   "depends_on": "eval:doc.party_type == 'Buyer'",
-  "name": "CRM Lead-preferred_finishing_type"
+  "name": "CRM Lead-preferred_finishing_type",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -144,7 +191,9 @@
   "name": "CRM Lead-preferred_delivery_time",
   "hidden": 1,
   "read_only": 1,
-  "description": "Legacy free-text date retained for migration review. Use Preferred Delivery Date."
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action.",
+  "in_list_view": 0,
+  "in_standard_filter": 0
  },
  {
   "doctype": "Custom Field",
@@ -262,7 +311,11 @@
   "insert_after": "last_call_at",
   "depends_on": "eval:doc.party_type == 'Buyer'",
   "read_only": 1,
-  "name": "CRM Lead-interested_in_units"
+  "name": "CRM Lead-interested_in_units",
+  "hidden": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -302,7 +355,11 @@
   "insert_after": "preferred_delivery_time",
   "depends_on": "eval:doc.party_type == 'Buyer'",
   "name": "CRM Lead-preferred_delivery_date",
-  "description": "Optional latest acceptable delivery date; canonical Date default for new requirement snapshots."
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action.",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0
  },
  {
   "doctype": "Custom Field",
@@ -313,7 +370,12 @@
   "options": "Resale\nPrimary\nBoth",
   "insert_after": "preferred_delivery_date",
   "depends_on": "eval:doc.party_type == 'Buyer'",
-  "name": "CRM Lead-inventory_search_scope"
+  "name": "CRM Lead-inventory_search_scope",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0,
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action."
  },
  {
   "doctype": "Custom Field",
@@ -325,6 +387,10 @@
   "insert_after": "inventory_search_scope",
   "depends_on": "eval:doc.party_type == 'Buyer'",
   "name": "CRM Lead-budget_currency",
-  "description": "Default currency for newly created requirement snapshots; existing Interest snapshots are unchanged."
+  "description": "Historical compatibility data. Enter new requirements through the guided Buyer action.",
+  "hidden": 1,
+  "read_only": 1,
+  "in_list_view": 0,
+  "in_standard_filter": 0
  }
 ]

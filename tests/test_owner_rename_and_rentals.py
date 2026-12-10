@@ -133,6 +133,7 @@ def load_unit_rules(owner_intents=None):
 
 class Doc(dict):
     __getattr__ = dict.get
+    set = dict.__setitem__
 
 
 class UnitListingRulesTests(unittest.TestCase):
@@ -150,18 +151,16 @@ class UnitListingRulesTests(unittest.TestCase):
                     validate(Doc(inventory_type=inventory_type, listing_purpose="For Rent"))
         validate(Doc(inventory_type="Resale", listing_purpose="For Rent"))
 
-    def test_units_for_sale_need_a_sale_price(self):
+    def test_sale_and_dual_purpose_drafts_can_save_without_price(self):
         validate = self.ns["validate_listing_purpose"]
-        with self.assertRaises(FakeError):
-            validate(Doc(inventory_type="Resale", listing_purpose="For Sale", total_price_net=0))
-        with self.assertRaises(FakeError):
-            validate(Doc(inventory_type="Resale", listing_purpose="For Sale or Rent", total_price_net=0))
+        validate(Doc(inventory_type="Resale", listing_purpose="For Sale", total_price_net=None))
+        validate(Doc(inventory_type="Resale", listing_purpose="For Sale or Rent", total_price_net=0))
         validate(Doc(inventory_type="Resale", listing_purpose="For Sale", total_price_net=1500000))
 
-    def test_units_for_rent_need_a_monthly_or_daily_rent(self):
+    def test_rental_drafts_can_save_before_monthly_or_daily_price_is_known(self):
         validate = self.ns["validate_rental_rates"]
-        with self.assertRaises(FakeError):
-            validate(Doc(listing_purpose="For Rent"))
+        validate(Doc(listing_purpose="For Rent"))
+        validate(Doc(listing_purpose="For Sale or Rent", rental_monthly_rate=0))
         validate(Doc(listing_purpose="For Rent", rental_monthly_rate=20000))
         validate(Doc(listing_purpose="For Rent", rental_daily_rate=1500))
 

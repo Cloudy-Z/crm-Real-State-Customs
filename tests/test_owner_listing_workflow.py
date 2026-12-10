@@ -66,7 +66,7 @@ def owner_rules():
         "ACCEPTED_DOCUMENT_STATUSES", "NEGOTIATING_INTEREST_STATUSES",
     }
     keep_functions = {
-        "_is_private_file", "_listing_price_present", "_listing_gate_errors", "_initial_listing_status",
+        "_listing_price_present", "_listing_gate_errors", "_initial_listing_status",
         "_automatic_unit_successor", "unit_is_buyer_eligible",
     }
     nodes = []
@@ -106,6 +106,7 @@ def owner_rules():
         "getdate": getdate,
         "add_to_date": add_to_date,
         "nowdate": lambda: today.isoformat(),
+        "owner_file_allowed": lambda unit, url, field: url.startswith("/private/files/") and bool(unit.get("name")),
         "now_datetime": lambda: dt.datetime(2026, 10, 29, 12, 0),
     }
     exec(compile(module, str(WORKFLOW), "exec"), namespace)
@@ -169,6 +170,7 @@ class OwnerListingPureRuleTests(unittest.TestCase):
         errors = gate(incomplete)
         self.assertGreaterEqual(len(errors), 4)
         complete = Row(
+            name="UNIT-1",
             listing_purpose="For Sale",
             total_price_net=100,
             owner_documents=[

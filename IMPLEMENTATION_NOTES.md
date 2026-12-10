@@ -1,6 +1,6 @@
 # Implementation Notes
 
-Historical notes from the early app. For released behavior, use the [technical guide](docs/TECHNICAL_GUIDE.md). For the proposed December changes to Buyer requirements and Unit intake, use the [design and acceptance checklist](docs/proposals/2026-12-buyer-unit-intake/README.md). The child table below is no longer the authoritative Buyer Interest.
+Historical notes from the early app. For released behavior, use the [technical guide](docs/TECHNICAL_GUIDE.md). The [December contract and acceptance checklist](docs/proposals/2026-12-buyer-unit-intake/README.md) supersede early intake/matching assumptions. [Smart Match](docs/SMART_MATCH.md) and [release validation](docs/RELEASE_VALIDATION.md) are current. All implementation details below describe the early app, not the present schema/status/API contract. The child table below is no longer the authoritative Buyer Interest.
 
 The backend customization is isolated in this app. It creates three real-estate DocTypes and adds real-estate fields to `CRM Lead` and `User` through install hooks and fixtures.
 

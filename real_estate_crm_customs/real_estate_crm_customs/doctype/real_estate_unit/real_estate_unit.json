@@ -8,15 +8,20 @@
   "field_order": [
     "general_information_section",
     "unit_number",
-    "project",
-    "master_compound",
+    "fast_selling",
+    "unit_category",
+    "inventory_type",
+    "physical_unit_type",
     "destination",
     "developer",
-    "inventory_type",
-    "listing_purpose",
-    "unit_category",
-    "physical_unit_type",
+    "project",
+    "master_compound",
+    "finishing_type",
+    "delivery_date",
+    "bedrooms",
+    "has_nanny_room",
     "unit_type",
+    "listing_purpose",
     "column_break_general",
     "floor",
     "number_of_floors",
@@ -26,16 +31,13 @@
     "garden_area",
     "roof_area",
     "terrace_area",
-    "bedrooms",
     "bathrooms",
+    "room_counts_confirmed",
     "rooms_section",
-    "has_nanny_room",
     "has_driver_room",
     "has_storage_room",
     "has_parking",
     "finishing_delivery_section",
-    "finishing_type",
-    "delivery_date",
     "delivery_status",
     "status",
     "closing_interest",
@@ -45,6 +47,7 @@
     "legacy_property_code",
     "property_location_note",
     "sku",
+    "unit_identity_key",
     "created_by",
     "owner_listing_section",
     "pricing_method",
@@ -72,21 +75,35 @@
     "listing_agreement_file",
     "financial_information_section",
     "paid",
+    "remaining",
+    "total_at_contract",
     "over_price",
+    "over_type",
     "over_is_gross",
     "over_net",
+    "over_gross",
     "down_payment",
-    "remaining",
     "column_break_financial",
     "property_tax",
     "commission",
     "total_price_net",
+    "maintenance_included",
+    "paid_maintenance",
+    "remaining_maintenance",
+    "total_maintenance",
+    "total_selling_price",
     "total_gross",
+    "sale_price_set",
     "maintenance",
     "price",
     "rental_information_section",
     "rental_monthly_rate",
     "rental_daily_rate",
+    "inventory_evidence_section",
+    "installments_status",
+    "unit_layout",
+    "payment_sheet",
+    "unit_photo",
     "buyer_interest_section",
     "active_buyer_interest_count",
     "column_break_buyer_interest",
@@ -109,13 +126,65 @@
       "reqd": 1
     },
     {
+      "fieldname": "fast_selling",
+      "fieldtype": "Check",
+      "label": "Fast Selling",
+      "default": "0",
+      "in_standard_filter": 1,
+      "description": "A Unit-only tag. Does not change availability, workflow or readiness."
+    },
+    {
+      "description": "Optional filter for Unit Type. It is always synced from the selected Unit Type when saved.",
+      "fetch_from": "physical_unit_type.unit_category",
+      "fieldname": "unit_category",
+      "fieldtype": "Link",
+      "in_standard_filter": 1,
+      "label": "Unit Category",
+      "options": "Real Estate Unit Category"
+    },
+    {
+      "fieldname": "inventory_type",
+      "fieldtype": "Select",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Inventory Type",
+      "options": "Resale\nPrimary\nInternational",
+      "reqd": 1
+    },
+    {
+      "fieldname": "physical_unit_type",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Unit Type",
+      "options": "Real Estate Unit Type"
+    },
+    {
+      "fieldname": "destination",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Destination",
+      "options": "Real Estate Destination",
+      "read_only_depends_on": "eval:!!doc.project",
+      "description": "Explicit Destination is required for a standalone Unit; a selected Compound supplies its canonical geography."
+    },
+    {
+      "fieldname": "developer",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Developer",
+      "options": "Property Developer",
+      "read_only_depends_on": "eval:!!doc.project"
+    },
+    {
       "fieldname": "project",
       "fieldtype": "Link",
       "in_list_view": 1,
       "in_standard_filter": 1,
       "label": "Compound",
       "options": "Real Estate Project",
-      "reqd": 1,
       "description": "Select the Compound, or the specific Phase inside it."
     },
     {
@@ -129,61 +198,31 @@
       "search_index": 1
     },
     {
-      "fetch_from": "project.destination",
-      "fieldname": "destination",
-      "fieldtype": "Link",
-      "in_list_view": 1,
-      "in_standard_filter": 1,
-      "label": "Destination",
-      "options": "Real Estate Destination",
-      "read_only": 1
-    },
-    {
-      "fetch_from": "project.developer",
-      "fieldname": "developer",
-      "fieldtype": "Link",
-      "in_list_view": 1,
-      "in_standard_filter": 1,
-      "label": "Developer",
-      "options": "Property Developer",
-      "read_only": 1
-    },
-    {
-      "fieldname": "inventory_type",
+      "fieldname": "finishing_type",
       "fieldtype": "Select",
       "in_list_view": 1,
       "in_standard_filter": 1,
-      "label": "Inventory Type",
-      "options": "Resale\nPrimary\nInternational",
-      "reqd": 1
+      "label": "Finishing Status",
+      "options": "Core & Shell\nSemi-Finished\nFully Finished\nUltra Super Lux"
     },
     {
-      "default": "For Sale",
-      "description": "For Sale, For Rent, or both. Renting is available only for Resale units owned by an Owner lead.",
-      "fieldname": "listing_purpose",
-      "fieldtype": "Select",
+      "fieldname": "delivery_date",
+      "fieldtype": "Date",
+      "in_standard_filter": 1,
+      "label": "Delivery Date"
+    },
+    {
+      "fieldname": "bedrooms",
+      "fieldtype": "Int",
       "in_list_view": 1,
-      "in_standard_filter": 1,
-      "label": "Listing Purpose",
-      "options": "For Sale\nFor Rent\nFor Sale or Rent",
-      "reqd": 1
+      "label": "No. of Beds",
+      "description": "Optional actual count. Unknown is not zero; confirm room counts separately for inventory readiness."
     },
     {
-      "description": "Optional filter for Unit Type. It is always synced from the selected Unit Type when saved.",
-      "fetch_from": "physical_unit_type.unit_category",
-      "fieldname": "unit_category",
-      "fieldtype": "Link",
-      "in_standard_filter": 1,
-      "label": "Unit Category",
-      "options": "Real Estate Unit Category"
-    },
-    {
-      "fieldname": "physical_unit_type",
-      "fieldtype": "Link",
-      "in_list_view": 1,
-      "in_standard_filter": 1,
-      "label": "Unit Type",
-      "options": "Real Estate Unit Type"
+      "default": "0",
+      "fieldname": "has_nanny_room",
+      "fieldtype": "Check",
+      "label": "Nanny Room Available"
     },
     {
       "description": "Compatibility mirror. New forms use Unit Type above.",
@@ -191,6 +230,19 @@
       "fieldtype": "Data",
       "hidden": 1,
       "label": "Legacy Unit Type",
+      "read_only": 1
+    },
+    {
+      "default": "For Sale",
+      "description": "For Sale, For Rent, or both. Renting is available only for Resale units owned by an Owner lead.",
+      "fieldname": "listing_purpose",
+      "fieldtype": "Select",
+      "in_list_view": 0,
+      "in_standard_filter": 0,
+      "label": "Listing Purpose",
+      "options": "For Sale\nFor Rent\nFor Sale or Rent",
+      "reqd": 1,
+      "hidden": 1,
       "read_only": 1
     },
     {
@@ -242,31 +294,23 @@
       "label": "Terrace Area"
     },
     {
-      "default": "0",
-      "fieldname": "bedrooms",
-      "fieldtype": "Int",
-      "in_list_view": 1,
-      "label": "Bedrooms",
-      "reqd": 1
-    },
-    {
-      "default": "0",
       "fieldname": "bathrooms",
       "fieldtype": "Int",
       "in_list_view": 1,
-      "label": "Bathrooms",
-      "reqd": 1
+      "label": "No. of Baths",
+      "description": "Optional actual count. Non-residential types may mark room counts not applicable on the Unit Type."
+    },
+    {
+      "fieldname": "room_counts_confirmed",
+      "fieldtype": "Check",
+      "label": "Room Counts Confirmed",
+      "default": "0",
+      "description": "Confirm the supplied bed and bath counts, including an explicit zero. Not needed when room counts are inapplicable for the Unit Type."
     },
     {
       "fieldname": "rooms_section",
       "fieldtype": "Section Break",
       "label": "Rooms and Parking"
-    },
-    {
-      "default": "0",
-      "fieldname": "has_nanny_room",
-      "fieldtype": "Check",
-      "label": "Nanny Room Available"
     },
     {
       "default": "0",
@@ -290,20 +334,6 @@
       "fieldname": "finishing_delivery_section",
       "fieldtype": "Section Break",
       "label": "Finishing and Delivery"
-    },
-    {
-      "fieldname": "finishing_type",
-      "fieldtype": "Select",
-      "in_list_view": 1,
-      "in_standard_filter": 1,
-      "label": "Finishing Type",
-      "options": "Core & Shell\nSemi-Finished\nFully Finished\nUltra Super Lux"
-    },
-    {
-      "fieldname": "delivery_date",
-      "fieldtype": "Date",
-      "in_standard_filter": 1,
-      "label": "Delivery Date"
     },
     {
       "fieldname": "delivery_status",
@@ -350,7 +380,8 @@
       "in_standard_filter": 1,
       "label": "Owner Lead",
       "link_filters": "[[\"CRM Lead\",\"party_type\",\"=\",\"Owner\"]]",
-      "options": "CRM Lead"
+      "options": "CRM Lead",
+      "read_only_depends_on": "eval:!doc.__islocal && !!doc.owner_lead"
     },
     {
       "description": "Compatibility value retained for migrated records. Unit Number and SKU are authoritative.",
@@ -374,6 +405,14 @@
       "in_list_view": 1,
       "in_standard_filter": 1,
       "label": "SKU",
+      "read_only": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "unit_identity_key",
+      "fieldtype": "Data",
+      "label": "Scoped Unit Identity",
+      "hidden": 1,
       "read_only": 1,
       "unique": 1
     },
@@ -535,25 +574,42 @@
       "label": "Sale Price Information"
     },
     {
-      "default": "0",
-      "depends_on": "eval:doc.inventory_type == 'Resale' && doc.listing_purpose != 'For Rent'",
+      "depends_on": "eval:doc.listing_purpose != 'For Rent'",
       "fieldname": "paid",
       "fieldtype": "Currency",
-      "label": "Paid",
-      "mandatory_depends_on": "eval:doc.inventory_type == 'Resale' && doc.listing_purpose != 'For Rent' && !(doc.listing_status == 'Pricing Requested' || doc.listing_status == 'Price Proposed' || (!doc.listing_status && doc.pricing_method == 'Agent Pricing'))"
+      "label": "Paid"
     },
     {
-      "default": "0",
+      "fieldname": "remaining",
+      "fieldtype": "Currency",
+      "label": "Remaining"
+    },
+    {
+      "fieldname": "total_at_contract",
+      "fieldtype": "Currency",
+      "label": "Original / Total at Contract",
+      "read_only": 1,
+      "description": "Paid + Remaining; excludes over and maintenance."
+    },
+    {
       "fieldname": "over_price",
       "fieldtype": "Currency",
-      "label": "Over Price",
-      "mandatory_depends_on": "eval:doc.listing_purpose != 'For Rent' && !(doc.listing_status == 'Pricing Requested' || doc.listing_status == 'Price Proposed' || (!doc.listing_status && doc.pricing_method == 'Agent Pricing'))"
+      "label": "Over Price"
+    },
+    {
+      "fieldname": "over_type",
+      "fieldtype": "Select",
+      "label": "Over Type",
+      "options": "\nNet\nGross",
+      "description": "Net or gross over; blank legacy records retain their historical Over Is Gross flag."
     },
     {
       "default": "0",
       "fieldname": "over_is_gross",
       "fieldtype": "Check",
-      "label": "Over Is Gross"
+      "label": "Over Is Gross",
+      "hidden": 1,
+      "description": "Historical compatibility flag. Use Over Type for new input."
     },
     {
       "fieldname": "over_net",
@@ -562,17 +618,16 @@
       "read_only": 1
     },
     {
+      "fieldname": "over_gross",
+      "fieldtype": "Currency",
+      "label": "Gross Over",
+      "read_only": 1
+    },
+    {
       "fieldname": "down_payment",
       "fieldtype": "Currency",
       "label": "Down Payment",
       "read_only": 1
-    },
-    {
-      "default": "0",
-      "fieldname": "remaining",
-      "fieldtype": "Currency",
-      "label": "Remaining",
-      "mandatory_depends_on": "eval:doc.listing_purpose != 'For Rent' && !(doc.listing_status == 'Pricing Requested' || doc.listing_status == 'Price Proposed' || (!doc.listing_status && doc.pricing_method == 'Agent Pricing'))"
     },
     {
       "fieldname": "column_break_financial",
@@ -598,16 +653,59 @@
       "read_only": 1
     },
     {
+      "fieldname": "maintenance_included",
+      "fieldtype": "Check",
+      "label": "Include Paid Maintenance",
+      "default": "0",
+      "description": "Include already-paid applicable maintenance exactly once in Down Payment and Total Selling Price. Remaining maintenance is excluded."
+    },
+    {
+      "fieldname": "paid_maintenance",
+      "fieldtype": "Currency",
+      "label": "Paid Maintenance"
+    },
+    {
+      "fieldname": "remaining_maintenance",
+      "fieldtype": "Currency",
+      "label": "Remaining Maintenance"
+    },
+    {
+      "fieldname": "total_maintenance",
+      "fieldtype": "Currency",
+      "label": "Total Maintenance",
+      "read_only": 1
+    },
+    {
+      "fieldname": "total_selling_price",
+      "fieldtype": "Currency",
+      "label": "Total Selling Price",
+      "read_only": 1,
+      "in_list_view": 1,
+      "description": "Actual = Down Payment + Remaining. Blank means no supplied sale price."
+    },
+    {
       "fieldname": "total_gross",
       "fieldtype": "Currency",
-      "in_list_view": 1,
-      "label": "Total Gross",
-      "read_only": 1
+      "in_list_view": 0,
+      "label": "Legacy Actual Selling Price",
+      "read_only": 1,
+      "hidden": 1,
+      "description": "Compatibility mirror of Total Selling Price for matching and offers."
+    },
+    {
+      "fieldname": "sale_price_set",
+      "fieldtype": "Check",
+      "label": "Sale Price Supplied",
+      "read_only": 1,
+      "hidden": 1,
+      "default": "0"
     },
     {
       "fieldname": "maintenance",
       "fieldtype": "Currency",
-      "label": "Maintenance"
+      "label": "Maintenance",
+      "hidden": 1,
+      "description": "Historical maintenance amount with unknown paid/remaining basis; retained unchanged."
     },
     {
       "description": "Legacy amount with unknown net/gross basis. Use Total Gross for new records.",
@@ -635,6 +733,37 @@
       "fieldname": "rental_daily_rate",
       "fieldtype": "Currency",
       "label": "Rent Per Day"
+    },
+    {
+      "fieldname": "inventory_evidence_section",
+      "fieldtype": "Section Break",
+      "label": "Internal Inventory Evidence"
+    },
+    {
+      "fieldname": "installments_status",
+      "fieldtype": "Select",
+      "label": "Installments Status",
+      "options": "Unknown\nNone\nOutstanding",
+      "default": "Unknown",
+      "description": "Unknown never proves fully paid. Confirm None or Outstanding; a positive Remaining amount requires Outstanding."
+    },
+    {
+      "fieldname": "unit_layout",
+      "fieldtype": "Attach",
+      "label": "Unit Layout / Floor Plan",
+      "description": "Private, Unit-specific layout; a Compound master plan does not qualify."
+    },
+    {
+      "fieldname": "payment_sheet",
+      "fieldtype": "Attach",
+      "label": "Payment Sheet",
+      "description": "Private Unit payment schedule; required for readiness while installments remain."
+    },
+    {
+      "fieldname": "unit_photo",
+      "fieldtype": "Attach Image",
+      "label": "Unit Photo",
+      "description": "Private Unit-specific photo; at least one required once Delivery Date is today or earlier."
     },
     {
       "fieldname": "buyer_interest_section",
@@ -676,7 +805,7 @@
     }
   ],
   "links": [],
-  "modified": "2026-10-29 19:30:00.000000",
+  "modified": "2026-12-10 14:10:00.000000",
   "modified_by": "Administrator",
   "module": "Real Estate CRM Customs",
   "name": "Real Estate Unit",

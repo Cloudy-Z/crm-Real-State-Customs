@@ -163,8 +163,8 @@ def _find_interest_row(doc, row_name):
     frappe.throw(_("Interest record {0} was not found.").format(row_name), frappe.DoesNotExistError)
 
 
-def _validate_inventory_interest(category, units, allow_unavailable_units=None):
-    if category not in ("Resale", "Primary"):
+def _validate_inventory_interest(category, units, allow_unavailable_units=None, deal_type=None):
+    if category not in ("Resale", "Primary", "International"):
         return
     if not units:
         frappe.throw(_("At least one inventory unit is required for {0} interest.").format(category))
@@ -174,15 +174,11 @@ def _validate_inventory_interest(category, units, allow_unavailable_units=None):
         if not frappe.db.exists("Real Estate Unit", unit_name):
             frappe.throw(_("Real Estate Unit {0} was not found.").format(unit_name))
         frappe.db.sql("SELECT `name` FROM `tabReal Estate Unit` WHERE `name` = %s FOR UPDATE", (unit_name,))
-        unit = frappe.db.get_value(
-            "Real Estate Unit",
-            unit_name,
-            ["status", "owner_lead", "inventory_type", "listing_status", "next_verification_due"],
-            as_dict=True,
-        )
-        from real_estate_crm_customs.owner_workflow import unit_is_buyer_eligible
-        if not unit_is_buyer_eligible(unit):
-            frappe.throw(_("Unit {0} is not an active, Owner-verified listing.").format(unit_name))
+        unit = frappe.get_doc("Real Estate Unit", unit_name)
+        _assert_inventory_read_permission(unit)
+        from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
+        if not unit_is_inventory_ready(unit, deal_type=deal_type):
+            frappe.throw(_("Unit {0} is not an active, priced, Owner-verified listing.").format(unit_name))
         if unit.status != "Available" and unit_name not in allowed_unavailable:
             frappe.throw(_("Unit {0} is not available.").format(unit_name))
         if unit.inventory_type and unit.inventory_type != category:
@@ -555,38 +551,50 @@ def _site_currency():
     return frappe.defaults.get_global_default("currency") or None
 
 
+def _assert_inventory_read_permission(unit):
+    if not frappe.has_permission("Real Estate Unit", ptype="read", doc=unit):
+        frappe.throw(_("You cannot read this Unit."), frappe.PermissionError)
+    if unit.get("owner_lead") and not frappe.has_permission("CRM Lead", ptype="read", doc=unit.get("owner_lead")):
+        frappe.throw(_("You cannot read this Unit's Owner."), frappe.PermissionError)
+
+
 def _validate_requirement_relations(snapshot):
-    destination = snapshot.get("requested_destination")
-    _validate_active_destination(destination)
-    developer = snapshot.get("requested_developer")
-    if developer and not frappe.db.exists("Property Developer", developer):
-        frappe.throw(_("Developer was not found."), frappe.DoesNotExistError)
-    project = snapshot.get("requested_project")
-    if project:
-        compound = frappe.db.get_value("Real Estate Project", project, ["destination", "developer"], as_dict=True)
-        if not compound:
-            frappe.throw(_("Compound was not found."), frappe.DoesNotExistError)
-        if destination and compound.destination != destination:
-            frappe.throw(_("Compound must belong to the selected Destination."))
-        if developer and compound.developer != developer:
-            frappe.throw(_("Compound must belong to the selected Developer."))
-        snapshot["requested_developer"] = compound.developer
-    unit_category = snapshot.get("requested_unit_category")
-    if unit_category and not frappe.db.exists("Real Estate Unit Category", unit_category):
-        frappe.throw(_("Unit Category {0} was not found.").format(unit_category), frappe.DoesNotExistError)
-    unit_type = snapshot.get("requested_unit_type")
-    if unit_type:
-        type_category = frappe.db.get_value("Real Estate Unit Type", unit_type, "unit_category")
-        if unit_category and type_category and type_category != unit_category:
-            frappe.throw(
-                _("Unit Type {0} belongs to Unit Category {1}, not {2}.").format(unit_type, type_category, unit_category)
-            )
-        if type_category:
-            snapshot["requested_unit_category"] = type_category
+    from real_estate_crm_customs.preference_policy import validate_preferences
+    try:
+        validate_preferences(snapshot)
+    except RequirementError as exc:
+        frappe.throw(str(exc), frappe.ValidationError)
     currency = snapshot.get("budget_currency")
     if currency and not frappe.db.exists("Currency", currency):
         frappe.throw(_("Select a valid budget Currency."))
     return snapshot
+
+
+@frappe.whitelist()
+def get_requirement_choice_options(destinations=None, developers=None, unit_categories=None):
+    """Accessible linked choices; developers are derived from actual Compounds."""
+    destinations = _parse_json_list(destinations)
+    developers = _parse_json_list(developers)
+    unit_categories = _parse_json_list(unit_categories)
+    for destination in destinations:
+        _validate_active_destination(destination)
+        if not frappe.has_permission("Real Estate Destination", ptype="read", doc=destination):
+            frappe.throw(_("You cannot read this Destination."), frappe.PermissionError)
+    project_filters = {"destination": ["in", destinations]} if destinations else {"name": ["in", []]}
+    all_projects = frappe.get_list("Real Estate Project", filters=project_filters,
+        fields=["name", "destination", "developer", "record_type", "parent_compound"],
+        order_by="name asc", limit_page_length=0)
+    accessible_developers = set(frappe.get_list("Property Developer", pluck="name", limit_page_length=0))
+    branches = sorted({(row.get("developer"), row.get("destination")) for row in all_projects
+                      if row.get("developer") in accessible_developers})
+    projects = [dict(row) for row in all_projects
+                if (not developers or row.get("developer") in developers)
+                and (not row.get("developer") or row.get("developer") in accessible_developers)]
+    types = frappe.get_list("Real Estate Unit Type",
+        filters={"unit_category": ["in", unit_categories]} if unit_categories else {},
+        fields=["name", "unit_category"], order_by="name asc", limit_page_length=0)
+    return {"types": [dict(row) for row in types], "projects": projects,
+            "developers": [{"name": developer, "destination": destination} for developer, destination in branches]}
 
 
 @frappe.whitelist()
@@ -611,6 +619,11 @@ def _apply_interest_payload(doc, interest_data, require_inventory_requirements=F
     """Build independent row snapshots; never overwrite Lead defaults or older Interests."""
     interest_data = _parse_json_object(interest_data, _("Interest"))
     category = interest_data.get("interest_category")
+    if category == "Rent":
+        if interest_data.get("deal_type") not in (None, "", "Rent"):
+            frappe.throw(_("Rent inventory requires Category Rent."))
+        interest_data = {**interest_data, "interest_category": "Resale", "deal_type": "Rent"}
+        category = "Resale"
     if category not in ("Resale", "Primary", "Brokerage Request", "International"):
         frappe.throw(_("Please select a valid interest category."))
     units = _parse_json_list(interest_data.get("units"))
@@ -623,7 +636,7 @@ def _apply_interest_payload(doc, interest_data, require_inventory_requirements=F
             required_total=require_inventory_requirements and category in ("Resale", "Primary"))
     except RequirementError as exc:
         frappe.throw(str(exc), frappe.ValidationError)
-    if property_request and not snapshot.get("requested_destination"):
+    if property_request and not snapshot.get("place_choices"):
         frappe.throw(_("Preferred Destination is mandatory for property requirements."))
     if property_request and not snapshot.get("budget_currency") and any(
         snapshot.get(key) is not None for key in (
@@ -631,21 +644,17 @@ def _apply_interest_payload(doc, interest_data, require_inventory_requirements=F
             "requested_rent_budget")
     ):
         frappe.throw(_("Set Budget Currency or configure FCRM Settings currency before saving affordability amounts."))
+    snapshot["interest_category"] = category
     _validate_requirement_relations(snapshot)
-    if require_inventory_requirements and category in ("Resale", "Primary") and not snapshot.get("requested_unit_type"):
-        frappe.throw(_("Preferred Unit Type is mandatory."))
-    if category not in ("Resale", "Primary") and units:
-        frappe.throw(_("Inventory selection requires a Resale or Primary property flow."))
+    snapshot.pop("interest_category", None)
+    if not property_request and units:
+        frappe.throw(_("Inventory selection requires a property flow."))
     if category in ("Resale", "Primary") and not requested and not units:
         frappe.throw(_("Select matched inventory or choose Requested Unit."))
     if category == "Brokerage Request" and not interest_data.get("request_notes"):
         frappe.throw(_("Brokerage requirements are mandatory."))
     if category == "International" and (not interest_data.get("international_type") or not interest_data.get("international_country")):
         frappe.throw(_("International category and Country are mandatory."))
-    if category == "International" and interest_data.get("international_type") == "Real Estate":
-        country = frappe.db.get_value("Real Estate Destination", snapshot["requested_destination"], "country")
-        if country and country != interest_data.get("international_country"):
-            frappe.throw(_("Destination must belong to the selected Country."))
     existing_names, existing_units = [], set()
     if units:
         existing = frappe.get_all("Lead Interest", filters={"lead": doc.name, "record_type": "Inventory Unit",
@@ -655,34 +664,26 @@ def _apply_interest_payload(doc, interest_data, require_inventory_requirements=F
     values = []
     allowed_categories = _inventory_categories(snapshot["inventory_search_scope"], category, snapshot.get("deal_type"))
     deal_listings = listing_purposes_for_deal(snapshot.get("deal_type"))
+    from real_estate_crm_customs.preference_policy import evaluate_candidate
     for unit_name in sorted(units):
-        unit = frappe.db.get_value("Real Estate Unit", unit_name,
-            ["inventory_type", "project", "destination", "developer", "listing_purpose"], as_dict=True)
-        if not unit or unit.inventory_type not in allowed_categories:
+        # Lock before loading authoritative evidence, permissions and geography.
+        frappe.db.sql("SELECT `name` FROM `tabReal Estate Unit` WHERE `name` = %s FOR UPDATE", (unit_name,))
+        unit = frappe.get_doc("Real Estate Unit", unit_name)
+        _assert_inventory_read_permission(unit)
+        if unit.get("inventory_type") not in allowed_categories:
             frappe.throw(_("Selected Unit is outside the chosen inventory search scope."))
-        if (unit.get("listing_purpose") or "For Sale") not in deal_listings:
-            frappe.throw(
-                _("Unit {0} is listed {1}; it does not match a {2} requirement.").format(
-                    unit_name, unit.get("listing_purpose") or "For Sale", snapshot.get("deal_type") or "Buy"
-                )
-            )
-        _validate_inventory_interest(unit.inventory_type, [unit_name])
-        # Read projections again after acquiring the Unit lock in validation.
-        unit = frappe.db.get_value("Real Estate Unit", unit_name,
-            ["inventory_type", "project", "destination", "developer"], as_dict=True)
-        for key, unit_key, label in (("requested_destination", "destination", "Destination"),
-                                    ("requested_project", "project", "Compound"),
-                                    ("requested_developer", "developer", "Developer")):
-            if snapshot.get(key) and unit.get(unit_key) != snapshot[key]:
-                frappe.throw(_("Selected Unit does not match the required {0}.").format(label))
+        _validate_inventory_interest(unit.inventory_type, [unit_name], deal_type=snapshot.get("deal_type"))
+        evaluation = evaluate_candidate({**snapshot, "interest_category": category}, unit)
+        if not evaluation["eligible"]:
+            frappe.throw("; ".join(evaluation["gaps"]))
         if unit_name not in existing_units:
             values.append({**snapshot, "record_type": "Inventory Unit", "category": unit.inventory_type,
                 "unit": unit_name, "workflow_status": "Matched"})
-    if requested or category == "Brokerage Request":
+    if (requested and category != "International") or category == "Brokerage Request":
         values.append({**snapshot, "record_type": "Request", "category": category,
             "workflow_status": "Requested", "request_status": "Open",
             "request_notes": interest_data.get("request_notes") or _("No suitable inventory match found.")})
-    if category == "International":
+    if category == "International" and not units:
         values.append({**snapshot, "record_type": "International", "category": category,
             "workflow_status": "Requested", "international_type": interest_data.get("international_type"),
             "international_country": interest_data.get("international_country"),
@@ -1001,17 +1002,19 @@ def assign_property_unit_to_owner(lead, unit):
     unit_doc.owner_lead = lead
     # Converted historical inventory must enter the Owner listing workflow
     # before it is eligible for Buyer selection.
-    from real_estate_crm_customs.owner_workflow import _initial_listing_status, reconcile_owner_lead_rollup
+    from real_estate_crm_customs.owner_workflow import _initial_listing_status, initialize_imported_owner_unit
+    from real_estate_crm_customs.real_estate_crm_customs.doctype.real_estate_unit.real_estate_unit import default_listing_purpose
     from real_estate_crm_customs.workflow_context import unit_mutation_context
 
     if not unit_doc.get("pricing_method"):
         unit_doc.pricing_method = "Owner Price"
     if not unit_doc.get("listing_status"):
+        unit_doc.listing_purpose = default_listing_purpose(lead)
         unit_doc.listing_status = _initial_listing_status(unit_doc)
         unit_doc.listing_status_reason = _("Assigned to Owner; complete the guided listing workflow.")
     with unit_mutation_context("owner_assignment"):
         unit_doc.save()
-    reconcile_owner_lead_rollup(lead, "Unit assigned to Owner")
+    initialize_imported_owner_unit(unit_doc)
     return unit_doc.as_dict()
 
 
@@ -1038,7 +1041,7 @@ def get_lead_linked_units(lead):
         rows = frappe.get_all("Real Estate Unit", filters={"name": ["in", list(names)]}, fields=[
             "name", "unit_number", "sku", "project", "destination", "developer", "inventory_type",
             "physical_unit_type", "unit_type", "floor", "bua", "bedrooms", "bathrooms",
-            "finishing_type", "delivery_status", "status", "total_gross", "price", "owner_lead", "modified",
+            "finishing_type", "delivery_status", "status", "total_selling_price", "total_gross", "price", "owner_lead", "modified",
         ], order_by="modified desc")
     interested_set = set(interested_units)
     for row in rows:
@@ -1108,7 +1111,7 @@ def get_lead_linked_units(lead):
             "requested_destination": interest_row.get("requested_destination"),
             "requested_area": interest_row.get("requested_area"),
             "requested_unit_type": interest_row.get("requested_unit_type"),
-            "requested_budget": interest_requirement_amount(row, "requested_budget"),
+            "requested_budget": requirement_amount(interest_row, "requested_budget"),
             "requested_project": interest_row.get("requested_project"),
             "requested_developer": interest_row.get("requested_developer"),
             "requested_finishing_type": interest_row.get("requested_finishing_type"),
@@ -1138,7 +1141,7 @@ def get_lead_linked_units(lead):
 
 
 def _effective_unit_price(unit, deal_type=None):
-    """Comparable price for matching: monthly rent for Rent deals, Total Gross for Buy deals."""
+    """Comparable price for matching: monthly-equivalent rent or the actual selling price for a purchase."""
     if deal_type == "Rent":
         monthly = unit.get("rental_monthly_rate")
         if monthly not in (None, "") and float(monthly or 0) > 0:
@@ -1148,6 +1151,9 @@ def _effective_unit_price(unit, deal_type=None):
             # Daily-only rentals are compared on an estimated 30-day month.
             return float(daily) * 30, "Daily Rent x 30"
         return None, None
+    selling_price = unit.get("total_selling_price")
+    if selling_price not in (None, "") and float(selling_price or 0) > 0:
+        return float(selling_price), "Total Selling Price"
     total_gross = unit.get("total_gross")
     if total_gross not in (None, "") and float(total_gross or 0) > 0:
         return float(total_gross), "Total Gross"
@@ -1191,13 +1197,19 @@ def get_available_units_for_selection(
     inventory_search_scope=None,
     unit_category=None,
     deal_type=None,
+    type_choices=None, place_choices=None, min_beds=None, nanny=None,
+    international_type=None, international_country=None,
 ):
     """Return category-valid inventory using canonical Compound, Destination, and Total Gross fields.
 
     ``deal_type`` Rent returns only Units listed for rent and prices them by monthly rent.
     """
-    if interest_category not in ("Resale", "Primary"):
-        frappe.throw(_("Inventory selection is available only for Resale or Primary interests."))
+    if interest_category == "Rent":
+        interest_category, deal_type = "Resale", "Rent"
+    if not is_property_requirement(interest_category, international_type):
+        return []
+    if interest_category == "International" and not international_country:
+        frappe.throw(_("International inventory requires a Country."))
     if lead:
         lead_doc = _get_lead_doc(lead)
         _validate_buyer_lead(lead_doc)
@@ -1280,7 +1292,9 @@ def get_available_units_for_selection(
         "delivery_status",
         "delivery_date",
         "status",
+        "total_selling_price",
         "total_gross",
+        "has_nanny_room",
         "price",
         "listing_purpose",
         "rental_monthly_rate",
@@ -1290,7 +1304,7 @@ def get_available_units_for_selection(
         "next_verification_due",
         "modified",
     ]
-    units = frappe.get_all(
+    units = frappe.get_list(
         "Real Estate Unit",
         filters=filters,
         or_filters=or_filters,
@@ -1334,11 +1348,36 @@ def get_available_units_for_selection(
                 for row in _get_standalone_interests(lead_doc.name, include_closed=False)
                 if row.unit and row.unit != allowed_existing
             )
-    # ``include_unit`` is a user-experience convenience, never a bypass for an
-    # incomplete or stale Owner listing. Blank lifecycle state is retained only
-    # for historical Units created before this workflow was introduced.
-    from real_estate_crm_customs.owner_workflow import unit_is_buyer_eligible
-    units = [unit for unit in units if unit.name not in already_linked and unit_is_buyer_eligible(unit)]
+    from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
+    from real_estate_crm_customs.preference_policy import evaluate_candidate, validate_preferences, minimum_beds, nanny_preference
+    requirement = {"interest_category": interest_category, "international_type": international_type,
+        "requested_destination": destination, "requested_developer": developer, "requested_project": project,
+        "requested_unit_category": unit_category, "requested_unit_type": physical_unit_type,
+        "international_country": international_country, "requested_min_beds": minimum_beds(min_beds),
+        "requested_nanny": nanny_preference(nanny)}
+    if type_choices is not None:
+        requirement["type_choices"] = type_choices
+    if place_choices is not None:
+        requirement["place_choices"] = place_choices
+    try:
+        validate_preferences(requirement)
+    except RequirementError as exc:
+        frappe.throw(str(exc), frappe.ValidationError)
+    accessible = []
+    for unit in units:
+        if unit.name in already_linked:
+            continue
+        full_unit = frappe.get_doc("Real Estate Unit", unit.name)
+        if not frappe.has_permission("Real Estate Unit", ptype="read", doc=full_unit):
+            continue
+        if unit.get("owner_lead") and not frappe.has_permission("CRM Lead", ptype="read", doc=unit.get("owner_lead")):
+            continue
+        if not unit_is_inventory_ready(full_unit, deal_type=deal_type):
+            continue
+        if not evaluate_candidate(requirement, full_unit)["eligible"]:
+            continue
+        accessible.append(unit)
+    units = accessible
 
     project_names = list({unit.project for unit in units if unit.project})
     projects = {}
@@ -1378,36 +1417,19 @@ def get_available_units_for_selection(
 
 
 @frappe.whitelist()
-def get_property_match_filter_options(interest_category="Resale", inventory_search_scope=None, deal_type=None):
+def get_property_match_filter_options(interest_category="Resale", inventory_search_scope=None, deal_type=None, international_type=None, international_country=None):
     """Return inventory-backed Unit Category, Unit Type, and finishing options."""
-    if interest_category not in ("Resale", "Primary"):
-        frappe.throw(_("Inventory filters are available only for Resale or Primary interests."))
-    from real_estate_crm_customs.requirement_policy import deal_type as _normalize_deal_type
-    try:
-        deal_type = _normalize_deal_type(deal_type)
-        categories = _inventory_categories(inventory_search_scope, interest_category, deal_type)
-    except RequirementError as exc:
-        frappe.throw(str(exc))
-    unit_filters = {
-        "status": "Available",
-        "inventory_type": ["in", categories],
-        "listing_purpose": ["in", listing_purposes_for_deal(deal_type)],
-    }
-    destinations = frappe.get_all(
-        "Real Estate Destination",
-        filters={"is_active": 1},
-        fields=["name", "destination_name"],
-        order_by="destination_name asc",
-        limit_page_length=500,
-    )
-    candidate_units = frappe.get_all(
-        "Real Estate Unit",
-        filters=unit_filters,
-        fields=["name", "physical_unit_type", "finishing_type", "owner_lead", "listing_status", "next_verification_due"],
-        limit_page_length=500,
-    )
-    from real_estate_crm_customs.owner_workflow import unit_is_buyer_eligible
-    candidate_units = [unit for unit in candidate_units if unit_is_buyer_eligible(unit)]
+    if interest_category == "Rent":
+        interest_category, deal_type = "Resale", "Rent"
+    if not is_property_requirement(interest_category, international_type):
+        return {"destinations": [], "unit_categories": [], "unit_types": [], "finishing_types": []}
+    from real_estate_crm_customs.requirement_policy import deal_type as normalize_deal
+    deal_type = normalize_deal(deal_type)
+    destinations = frappe.get_list("Real Estate Destination", filters={"is_active": 1},
+        fields=["name", "destination_name", "country"], order_by="destination_name asc", limit_page_length=500)
+    candidate_units = get_available_units_for_selection(interest_category=interest_category,
+        inventory_search_scope=inventory_search_scope, deal_type=deal_type,
+        international_type=international_type, international_country=international_country, page_length=500)
     unit_type_names = sorted(set(filter(None, (unit.physical_unit_type for unit in candidate_units))))
     finishing_types = [unit.finishing_type for unit in candidate_units]
     # Category of every Unit Type in stock, so the client can narrow Unit Type by Category.
@@ -1471,8 +1493,15 @@ def _lead_property_match_profile(lead_doc, interest_category=None, interest=None
     amount_fields = ("requested_budget", "requested_down_payment_budget", "requested_monthly_installment_budget",
         "requested_rent_budget")
     if scoped:
+        if not frappe.has_permission("Lead Interest", ptype="read", doc=scoped):
+            frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
         profile = frappe._dict({key: requirement_amount(scoped, field) if field in amount_fields else scoped.get(field) for key, field in mappings.items()})
-        profile.update({"source": "Scoped Lead Interest", "interest": scoped.name})
+        from real_estate_crm_customs.preference_policy import choices, requested_min_beds
+        profile.update({"source": "Scoped Lead Interest", "interest": scoped.name,
+            "type_choices": choices(scoped, "type"), "place_choices": choices(scoped, "place"),
+            "preference_choices_version": 1, "min_beds": requested_min_beds(scoped),
+            "nanny": scoped.get("requested_nanny") or "Any", "interest_category": scoped.get("category"),
+            "international_type": scoped.get("international_type"), "international_country": scoped.get("international_country")})
     else:
         profile = frappe._dict({"destination": lead_doc.get("preferred_destination"),
             "unit_type": lead_doc.get("preferred_unit_type"), "developer": lead_doc.get("preferred_developer"),
@@ -1549,6 +1578,8 @@ def _apply_match_profile_overrides(
 
 
 def _score_property_match(unit, profile):
+    from real_estate_crm_customs.preference_policy import match_profile
+    profile = frappe._dict(match_profile(profile, unit))
     weighted_score = 0.0
     total_weight = 0.0
     reasons = []
@@ -1569,7 +1600,8 @@ def _score_property_match(unit, profile):
         (reasons if ratio >= 0.8 else gaps).append(_("Legacy location matches") if ratio >= 0.8 else _("Legacy location differs"))
 
     comparisons = (
-        ("Unit type", profile.get("unit_type"), unit.get("physical_unit_type") or unit.get("unit_type"), 22),
+        ("Unit type", profile.get("unit_type") or profile.get("unit_category"),
+         (unit.get("physical_unit_type") or unit.get("unit_type")) if profile.get("unit_type") else unit.get("unit_category"), 22),
         ("Compound", profile.get("project"), _unit_compound_for_profile(unit, profile.get("project")), 16),
         ("Developer", profile.get("developer"), unit.get("developer"), 12),
         ("Finishing", profile.get("finishing_type"), unit.get("finishing_type"), 10),
@@ -1628,7 +1660,7 @@ def _score_property_match(unit, profile):
         actual_date = unit.get("delivery_date")
         if not actual_date:
             gaps.append(_("Delivery date comparison unavailable"))
-        elif str(actual_date) <= profile.delivery_date:
+        elif str(actual_date) <= str(profile.delivery_date):
             weighted_score += 12
             reasons.append(_("Delivery within requested deadline"))
         else:
@@ -1652,19 +1684,54 @@ def get_smart_matched_units(lead, interest_category="Resale", interest=None, sea
     developer=None, destination=None, location=None, physical_unit_type=None, unit_type=None, finishing_type=None,
     min_price=None, max_price=None, include_unit=None, page_length=100, strict_filters=0,
     inventory_search_scope=None, down_payment_budget=None, monthly_installment_budget=None,
-    delivery_date=None, budget_currency=None, unit_category=None, deal_type=None, rent_budget=None):
+    delivery_date=None, budget_currency=None, unit_category=None, deal_type=None, rent_budget=None,
+    type_choices=None, place_choices=None, min_beds=None, nanny=None, international_type=None, international_country=None):
     """Rank mixed inventory against an independent requirement snapshot with truthful affordability.
 
     Rent requirements match only Units listed for rent and compare the monthly rent budget.
     """
     lead_doc = _get_lead_doc(lead)
     _validate_buyer_lead(lead_doc)
+    if interest_category == "Rent":
+        interest_category, deal_type = "Resale", "Rent"
     strict = bool(_to_int(strict_filters))
     profile = _apply_match_profile_overrides(_lead_property_match_profile(lead_doc, interest_category, interest),
         project=project, developer=developer, destination=destination, location=location,
-        unit_type=physical_unit_type or unit_type, min_price=min_price, max_price=max_price)
+        unit_type=physical_unit_type if physical_unit_type is not None else unit_type, min_price=min_price, max_price=max_price)
+    from real_estate_crm_customs.preference_policy import choices
+    for dimension in ("type", "place"):
+        key = dimension + "_choices"
+        if key not in profile:
+            profile[key] = choices(profile, dimension)
+    # An old scalar client may edit a singleton, never silently replace many alternatives.
+    for key, explicit, array_override in (
+        ("type_choices", unit_category is not None or physical_unit_type is not None or unit_type is not None, type_choices),
+        ("place_choices", project is not None or developer is not None or destination is not None or location is not None, place_choices),
+    ):
+        if explicit and array_override is None and key in profile:
+            if len(profile.get(key) or []) > 1:
+                frappe.throw(_("Multiple saved choices require the current portal's linked preference controls."))
+            profile.pop(key, None)
+            # Version applies to both dimensions; an absent list must be synthesized
+            # from this dimension's explicit scalar override, not treated as cleared.
+            fields = ("unit_category", "unit_type") if key == "type_choices" else ("destination", "developer", "project")
+            profile[key] = [{field: profile.get(field) for field in fields}] if any(profile.get(field) for field in fields) else []
+    from real_estate_crm_customs.preference_policy import minimum_beds, nanny_preference, validate_preferences
     from real_estate_crm_customs.requirement_policy import deal_type as _normalize_deal_type
     try:
+        profile.interest_category = profile.get("interest_category") or interest_category
+        profile.international_type = international_type if international_type is not None else profile.get("international_type")
+        profile.international_country = international_country if international_country is not None else profile.get("international_country")
+        if not is_property_requirement(profile.interest_category, profile.international_type):
+            return {"units": [], "criteria": dict(profile), "profile": dict(profile), "smart_match_active": False}
+        for key, value in (("type_choices", type_choices), ("place_choices", place_choices)):
+            if value is not None:
+                profile[key] = value
+                profile.preference_choices_version = 1
+        if min_beds is not None:
+            profile.min_beds = minimum_beds(min_beds)
+        if nanny is not None:
+            profile.nanny = nanny_preference(nanny)
         profile.deal_type = _normalize_deal_type(deal_type or profile.get("deal_type"))
         renting = profile.deal_type == "Rent"
         if renting:
@@ -1680,8 +1747,10 @@ def get_smart_matched_units(lead, interest_category="Resale", interest=None, sea
             profile[key] = _requirement_money(value, key)
         profile.delivery_date = _requirement_date(delivery_date if delivery_date is not None else profile.get("delivery_date"))
         profile.inventory_search_scope = "Resale" if renting else (
-            inventory_search_scope or profile.get("inventory_search_scope") or interest_category)
-        _inventory_categories(profile.inventory_search_scope, interest_category, profile.deal_type)
+            inventory_search_scope or profile.get("inventory_search_scope") or profile.interest_category)
+        if profile.interest_category == "International":
+            profile.inventory_search_scope = "International"
+        _inventory_categories(profile.inventory_search_scope, profile.interest_category, profile.deal_type)
     except RequirementError as exc:
         frappe.throw(str(exc))
     if unit_category is not None:
@@ -1690,21 +1759,37 @@ def get_smart_matched_units(lead, interest_category="Resale", interest=None, sea
         frappe.throw(_("Minimum budget exceeds maximum budget."))
     profile.budget_currency = budget_currency or profile.get("budget_currency") or _site_currency()
     if finishing_type is not None:
-        profile.finishing_type = finishing_type or None
-    relations = _validate_requirement_relations({"requested_destination": profile.get("destination"),
+        from real_estate_crm_customs.preference_policy import finishing_preference
+        try:
+            profile.finishing_type = finishing_preference(finishing_type)
+        except RequirementError as exc:
+            frappe.throw(str(exc), frappe.ValidationError)
+    relations = {"requested_destination": profile.get("destination"),
         "requested_project": profile.get("project"), "requested_developer": profile.get("developer"),
         "requested_unit_category": profile.get("unit_category"), "requested_unit_type": profile.get("unit_type"),
-        "budget_currency": profile.budget_currency})
-    profile.developer = relations.get("requested_developer")
-    profile.unit_category = relations.get("requested_unit_category")
-    profile.criteria_count = sum(profile.get(key) not in (None, "") for key in (
-        "destination", "unit_category", "unit_type", "project", "developer", "finishing_type", "budget", "budget_min",
-        "down_payment_budget", "monthly_installment_budget", "delivery_date"))
-    units = get_available_units_for_selection(lead=lead, interest_category=interest_category,
+        "budget_currency": profile.budget_currency, "interest_category": profile.interest_category,
+        "international_type": profile.international_type, "international_country": profile.international_country}
+    for key in ("type_choices", "place_choices", "preference_choices_version"):
+        if key in profile:
+            relations[key] = profile[key]
+    _validate_requirement_relations(relations)
+    for key in ("type_choices", "place_choices", "preference_choices_version"):
+        if key in relations:
+            profile[key] = relations[key]
+    for field in ("destination", "project", "developer", "unit_category", "unit_type"):
+        profile[field] = relations.get("requested_" + field)
+    profile.criteria_count = sum(profile.get(key) not in (None, "", []) for key in (
+        "type_choices", "place_choices", "min_beds", "finishing_type", "budget", "budget_min",
+        "down_payment_budget", "monthly_installment_budget", "delivery_date")) + int(profile.get("nanny") == "Required")
+    units = get_available_units_for_selection(lead=lead, interest_category=profile.interest_category,
         inventory_search_scope=profile.inventory_search_scope, search=search,
-        unit_category=profile.get("unit_category"), deal_type=profile.deal_type,
-        project=profile.get("project"), developer=profile.get("developer"), destination=profile.get("destination"),
-        physical_unit_type=profile.get("unit_type") if strict else None,
+        deal_type=profile.deal_type, type_choices=profile.get("type_choices"), place_choices=profile.get("place_choices"),
+        min_beds=profile.get("min_beds"), nanny=profile.get("nanny"),
+        international_type=profile.international_type, international_country=profile.international_country,
+        project=profile.get("project") if not profile.get("place_choices") else None,
+        developer=profile.get("developer") if not profile.get("place_choices") else None,
+        destination=profile.get("destination") if not profile.get("place_choices") else None,
+        physical_unit_type=profile.get("unit_type") if strict and not profile.get("type_choices") else None,
         finishing_type=profile.get("finishing_type") if strict else None,
         min_price=profile.get("budget_min") if strict else None, max_price=profile.get("budget") if strict else None,
         include_unit=include_unit, page_length=500)
@@ -1822,12 +1907,17 @@ def update_interest_record(lead, row_name, interest_data):
     _validate_buyer_lead(doc)
     _lock_lead_workflow(lead)
     row = _get_standalone_interest(lead, row_name)
+    if not frappe.has_permission("Lead Interest", ptype="read", doc=row):
+        frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
     if row.workflow_status != "Requested" or _open_standalone_action_for_interest(row.name):
         frappe.throw(_("Only an unlocked Requested Interest may be edited directly."), frappe.PermissionError)
     data = _parse_json_object(interest_data, _("Interest"))
     if data.get("units") or data.get("unit") or data.get("interest_category", row.category) != row.category:
         frappe.throw(_("Use the workflow to select inventory or change category."), frappe.PermissionError)
+    from real_estate_crm_customs.preference_policy import choices, requested_min_beds
     original = {
+        "type_choices": choices(row, "type"), "place_choices": choices(row, "place"),
+        "min_beds": requested_min_beds(row), "nanny": row.get("requested_nanny") or "Any",
         "interest_category": row.category, "preferred_destination": row.get("requested_destination"),
         "deal_type": row.get("deal_type") or "Buy",
         "preferred_unit_category": row.get("requested_unit_category"),
@@ -1841,23 +1931,31 @@ def update_interest_record(lead, row_name, interest_data):
         "inventory_search_scope": row.get("inventory_search_scope"), "budget_currency": row.get("budget_currency"),
         "international_type": row.get("international_type"), "international_country": row.get("international_country"),
     }
+    for key, scalar_fields in (("type_choices", ("preferred_unit_category", "preferred_unit_type")),
+                               ("place_choices", ("preferred_destination", "preferred_compound", "preferred_developer"))):
+        if key not in data and any(field in data for field in scalar_fields):
+            if len(original[key]) > 1:
+                frappe.throw(_("This Interest has multiple choices; upgrade the portal before editing its scalar preferences."))
+            original.pop(key)
     merged = {**original, **data}
     try:
         snapshot = requirement_snapshot(merged, currency=_site_currency(), required_total=row.category in ("Resale", "Primary"))
     except RequirementError as exc:
         frappe.throw(str(exc))
-    if is_property_requirement(row.category, merged.get("international_type")) and not snapshot.get("requested_destination"):
+    if is_property_requirement(row.category, merged.get("international_type")) and not snapshot.get("place_choices"):
         frappe.throw(_("Preferred Destination is mandatory."))
     if not snapshot.get("budget_currency") and any(snapshot.get(key) is not None for key in (
         "requested_budget", "requested_down_payment_budget", "requested_monthly_installment_budget",
         "requested_rent_budget")
     ):
         frappe.throw(_("Set Budget Currency or configure FCRM Settings currency before saving affordability amounts."))
+    snapshot["interest_category"] = row.category
     _validate_requirement_relations(snapshot)
-    if row.category in ("Resale", "Primary") and not snapshot.get("requested_unit_type"):
-        frappe.throw(_("Preferred Unit Type is mandatory."))
+    snapshot.pop("interest_category", None)
     for field, value in snapshot.items():
         row.set(field, value)
+    if "request_notes" in data:
+        row.request_notes = data["request_notes"]
     if row.category == "Brokerage Request":
         notes = data.get("request_notes", row.request_notes)
         if not notes:
@@ -2359,7 +2457,7 @@ def _allowed_interest_action_definitions(interest):
     def add(kind, purpose, label):
         actions.append({**scoped, "action_type": kind, "purpose": purpose, "label": _(label)})
     if state == "Requested":
-        if interest.category in ("Resale", "Primary"):
+        if is_property_requirement(interest.category, interest.get("international_type")):
             add("Add Interest", "Match Requested Unit", "Run Smart Match and link inventory")
         add("Call", "Requirements Discovery", "Follow up this request")
     if state in ("Requested", "Matched") and interest.category in ("Resale", "Primary"):
@@ -2420,9 +2518,14 @@ def _current_workflow_snapshot(lead_doc):
 
 
 def _eligible_interest_rows(lead_doc):
+    from real_estate_crm_customs.preference_policy import choices, requested_min_beds
     if _standalone_interests_available():
         rows = []
         for interest in _get_standalone_interests(lead_doc.name, include_closed=True):
+            if not frappe.has_permission("Lead Interest", ptype="read", doc=interest):
+                continue
+            if interest.get("unit") and not frappe.has_permission("Real Estate Unit", ptype="read", doc=interest.unit):
+                continue
             label = interest.unit or interest.request_notes or interest.international_country or interest.name
             unit_facts = frappe.db.get_value("Real Estate Unit", interest.unit, ["owner_lead", "developer"], as_dict=True) if interest.unit else {}
             unit_facts = unit_facts or {}
@@ -2455,6 +2558,9 @@ def _eligible_interest_rows(lead_doc):
                 "requested_destination": interest.requested_destination,
                 "requested_area": interest.requested_area,
                 "deal_type": interest.get("deal_type") or "Buy",
+                "type_choices": choices(interest, "type"), "place_choices": choices(interest, "place"),
+                "min_beds": requested_min_beds(interest), "nanny": interest.get("requested_nanny") or "Any",
+                "requested_min_beds": requested_min_beds(interest), "requested_nanny": interest.get("requested_nanny") or "Any",
                 "requested_unit_category": interest.get("requested_unit_category"),
                 "requested_unit_type": interest.requested_unit_type,
                 "requested_budget": requirement_amount(interest, "requested_budget"),
@@ -2532,8 +2638,8 @@ def _validate_action_interest_scope(lead_doc, action_type, purpose, row_names, u
             if row.record_type != "Inventory Unit" or not row.unit or row.workflow_status != "Matched":
                 frappe.throw(_("Send Offer requires Matched inventory Interests."))
         elif action_type == "Add Interest" and purpose == "Match Requested Unit":
-            if row.workflow_status != "Requested" or row.category not in ("Resale", "Primary"):
-                frappe.throw(_("Only a Resale or Primary Request can be matched."))
+            if row.workflow_status != "Requested" or not is_property_requirement(row.category, row.get("international_type")):
+                frappe.throw(_("Only property Requests can be matched."))
         elif not any(item["action_type"] == action_type and item["purpose"] == purpose for item in _allowed_interest_action_definitions(row)):
             frappe.throw(_("Action is not permitted for this Interest's current status."), frappe.PermissionError)
     if action_type in ("Showing", "Closing") or (action_type == "Meeting" and purpose in ("Owner Meeting", "Developer Meeting")):
@@ -2806,7 +2912,12 @@ def _interest_workboard(lead_doc):
     if not _standalone_interests_available():
         return []
     board = []
+    from real_estate_crm_customs.preference_policy import choices, requested_min_beds
     for interest in _get_standalone_interests(lead_doc.name, include_closed=True):
+        if not frappe.has_permission("Lead Interest", ptype="read", doc=interest):
+            continue
+        if interest.get("unit") and not frappe.has_permission("Real Estate Unit", ptype="read", doc=interest.unit):
+            continue
         current_name = _open_standalone_action_for_interest(interest.name)
         current = _get_action_doc(current_name, lead_doc.name) if current_name else None
         if current:
@@ -2827,6 +2938,8 @@ def _interest_workboard(lead_doc):
         label = interest.unit or interest.request_notes or interest.international_country or interest.name
         unit_facts = frappe.db.get_value("Real Estate Unit", interest.unit, ["owner_lead", "developer"], as_dict=True) if interest.unit else {}
         unit_facts = unit_facts or {}
+        if unit_facts.get("owner_lead") and not frappe.has_permission("CRM Lead", ptype="read", doc=unit_facts.get("owner_lead")):
+            continue
         board.append({
             "name": interest.name,
             "legacy_row_name": interest.legacy_child_row,
@@ -2846,6 +2959,9 @@ def _interest_workboard(lead_doc):
             "requested_destination": interest.requested_destination,
             "requested_area": interest.requested_area,
             "deal_type": interest.get("deal_type") or "Buy",
+            "type_choices": choices(interest, "type"), "place_choices": choices(interest, "place"),
+            "min_beds": requested_min_beds(interest), "nanny": interest.get("requested_nanny") or "Any",
+            "requested_min_beds": requested_min_beds(interest), "requested_nanny": interest.get("requested_nanny") or "Any",
             "requested_unit_category": interest.get("requested_unit_category"),
             "requested_unit_type": interest.requested_unit_type,
             "requested_budget": requirement_amount(interest, "requested_budget"),
@@ -3343,6 +3459,7 @@ def _prepare_offer_whatsapp_dispatch(lead_doc, row_names, dispatch_note):
             "bathrooms",
             "finishing_type",
             "delivery_status",
+            "total_selling_price",
             "total_gross",
             "price",
             "listing_purpose",
@@ -3352,6 +3469,16 @@ def _prepare_offer_whatsapp_dispatch(lead_doc, row_names, dispatch_note):
         ],
         limit_page_length=max(len(unit_names), 1),
     )
+    from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
+    for name in unit_names:
+        frappe.db.sql("SELECT `name` FROM `tabReal Estate Unit` WHERE `name` = %s FOR UPDATE", (name,))
+        full_unit = frappe.get_doc("Real Estate Unit", name)
+        _assert_inventory_read_permission(full_unit)
+        scoped_interest = rows_by_name[selected_names[unit_names.index(name)]]
+        if not frappe.has_permission("Lead Interest", ptype="read", doc=scoped_interest):
+            frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
+        if not unit_is_inventory_ready(full_unit, deal_type=scoped_interest.get("deal_type")):
+            frappe.throw(_("An unready Unit cannot be offered."))
     units_by_name = {unit.name: unit for unit in unit_rows}
     project_names = list({unit.project for unit in unit_rows if unit.project})
     projects_by_name = {}
@@ -4053,8 +4180,10 @@ def submit_lead_action_bundle(lead, bundle, client_request_id=None):
         matching_request = _get_standalone_interest(lead, source_names[0])
         if matching_request.workflow_status != "Requested":
             frappe.throw(_("Only a Requested Interest can be matched to inventory."))
-        if matching_request.category not in ("Resale", "Primary"):
-            frappe.throw(_("Only Resale or Primary requested units can be matched to inventory."))
+        if not frappe.has_permission("Lead Interest", ptype="read", doc=matching_request):
+            frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
+        if not is_property_requirement(matching_request.category, matching_request.get("international_type")):
+            frappe.throw(_("Only property requests can be matched to inventory."))
         if not interest_data:
             frappe.throw(_("Matching a request requires complete interest criteria and selected inventory units."))
         if interest_data.get("interest_category") != matching_request.category:
@@ -4068,6 +4197,24 @@ def submit_lead_action_bundle(lead, bundle, client_request_id=None):
         if not interest_allowed:
             frappe.throw(_("This action cannot change Lead interests."), frappe.PermissionError)
         if matching_request:
+            from real_estate_crm_customs.preference_policy import choices, requested_min_beds, evaluate_candidate
+            from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
+            for unit_name in sorted(_parse_json_list(interest_data.get("units"))):
+                frappe.db.sql("SELECT `name` FROM `tabReal Estate Unit` WHERE `name` = %s FOR UPDATE", (unit_name,))
+                candidate = frappe.get_doc("Real Estate Unit", unit_name)
+                _assert_inventory_read_permission(candidate)
+                if not unit_is_inventory_ready(candidate, deal_type=matching_request.get("deal_type")):
+                    frappe.throw(_("Selected Unit is no longer ready for this request."))
+                evaluation = evaluate_candidate(matching_request, candidate)
+                if not evaluation["eligible"]:
+                    frappe.throw("; ".join(evaluation["gaps"]))
+            # Missing fields inherit the saved request; [] is an explicit override.
+            for key, value in (("type_choices", choices(matching_request, "type")),
+                ("place_choices", choices(matching_request, "place")), ("min_beds", requested_min_beds(matching_request)),
+                ("nanny", matching_request.get("requested_nanny") or "Any"),
+                ("international_type", matching_request.get("international_type")),
+                ("international_country", matching_request.get("international_country"))):
+                interest_data.setdefault(key, value)
             interest_data["inventory_search_scope"] = interest_data.get("inventory_search_scope") or matching_request.get("inventory_search_scope") or matching_request.category
         applied_interest = _apply_interest_payload(
             lead_doc,

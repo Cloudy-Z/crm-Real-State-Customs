@@ -509,7 +509,25 @@ def get_interests(lead, names=None, include_closed=True):
         order_by="is_active desc, last_transition_at desc, creation desc",
         limit_page_length=0,
     )
-    return [frappe._dict(row) for row in rows]
+    rows = [frappe._dict(row) for row in rows]
+    # get_all("*") returns parent columns only. Load the two child tables in
+    # batches; never replace a multi-value preference with one legacy scalar.
+    by_name = {row.name: row for row in rows if row.get("preference_choices_version")}
+    if by_name:
+        names = list(by_name)
+        for field, child, columns in (
+            ("type_choices", "Lead Interest Type Choice", ["unit_category", "unit_type", "keep_broad"]),
+            ("place_choices", "Lead Interest Place Choice", ["destination", "developer", "project", "keep_broad"]),
+        ):
+            for row in by_name.values():
+                row[field] = []
+            for offset in range(0, len(names), 200):
+                choices = frappe.get_all(child, fields=["parent", *columns], filters={
+                    "parenttype": "Lead Interest", "parentfield": field, "parent": ["in", names[offset:offset + 200]],
+                }, order_by="parent, idx", limit_page_length=0)
+                for choice in choices:
+                    by_name[choice.parent][field].append({column: choice.get(column) for column in columns})
+    return rows
 
 
 def get_interest(lead, identifier):
@@ -1092,8 +1110,8 @@ def _has_closed_won_evidence(interest):
 
 def _validate_rollup_interests(interests):
     valid_categories = {
-        "Inventory Unit": {"Resale", "Primary"},
-        "Request": {"Resale", "Primary", "Brokerage Request"},
+        "Inventory Unit": {"Resale", "Primary", "International"},
+        "Request": {"Resale", "Primary", "Brokerage Request", "International"},
         "Outsource": {"Outsource"},
         "International": {"International"},
     }
@@ -1143,6 +1161,7 @@ def _validate_rollup_interests(interests):
             interest.record_type == "Request"
             and interest.category in {"Resale", "Primary"}
             and not interest.requested_destination
+            and not any(row.get("destination") for row in interest.get("place_choices") or [])
         ):
             raise LegacyInterestDataError(
                 f"Lead Interest {interest.name} has no requested Destination"

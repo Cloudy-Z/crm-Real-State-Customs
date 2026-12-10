@@ -1,0 +1,143 @@
+{
+ "actions": [],
+ "allow_import": 0,
+ "autoname": "field:pair_key",
+ "creation": "2026-12-10 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "pair_key",
+  "lead",
+  "interest",
+  "unit",
+  "deal_type",
+  "score",
+  "match_level",
+  "reasons",
+  "gaps",
+  "is_active",
+  "dismissed",
+  "evaluated_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "pair_key",
+   "fieldtype": "Data",
+   "label": "Pair Key",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead",
+   "fieldtype": "Link",
+   "label": "Lead",
+   "options": "CRM Lead",
+   "reqd": 1,
+   "read_only": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "interest",
+   "fieldtype": "Link",
+   "label": "Interest",
+   "options": "Lead Interest",
+   "reqd": 1,
+   "read_only": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "unit",
+   "fieldtype": "Link",
+   "label": "Unit",
+   "options": "Real Estate Unit",
+   "reqd": 1,
+   "read_only": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "deal_type",
+   "fieldtype": "Select",
+   "label": "Deal Type",
+   "options": "Buy\nRent",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "score",
+   "fieldtype": "Float",
+   "label": "Score",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "match_level",
+   "fieldtype": "Select",
+   "label": "Match Level",
+   "options": "Excellent\nGood",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reasons",
+   "fieldtype": "Long Text",
+   "label": "Reasons",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gaps",
+   "fieldtype": "Long Text",
+   "label": "Gaps",
+   "read_only": 1
+  },
+  {
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "label": "Is Active",
+   "default": "0",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "dismissed",
+   "fieldtype": "Check",
+   "label": "Dismissed",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "evaluated_at",
+   "fieldtype": "Datetime",
+   "label": "Evaluated At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-10 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Real Estate CRM Customs",
+ "name": "Real Estate Match Suggestion",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 0,
+ "search_fields": "lead,interest,unit",
+ "title_field": "unit"
+}

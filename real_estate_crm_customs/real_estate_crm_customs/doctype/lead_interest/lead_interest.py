@@ -85,12 +85,16 @@ class LeadInterest(Document):
                 "category",
                 "deal_type",
                 "international_type",
+                "international_country",
+                "type_choices", "place_choices", "preference_choices_version",
+                "requested_min_beds", "requested_min_beds_set", "requested_nanny",
                 "requested_destination",
                 "requested_area",
                 "requested_project",
                 "requested_developer",
                 "requested_unit_category",
                 "requested_unit_type",
+                "requested_finishing_type",
                 "requested_budget",
                 "requested_budget_set",
                 "requested_down_payment_budget",
@@ -104,10 +108,10 @@ class LeadInterest(Document):
                 "budget_currency",
             )
         )
-        if binding_changed:
-            self._validate_binding()
         if requirement_changed:
             self._validate_requirement_snapshot()
+        if binding_changed:
+            self._validate_binding()
         if self.record_type == "Request" and self.workflow_status not in {
             "Requested",
             "Matched",
@@ -188,7 +192,9 @@ class LeadInterest(Document):
             self.inventory_search_scope = "Resale"
         if not self.get("inventory_search_scope"):
             self.inventory_search_scope = self.category if self.category in {"Resale", "Primary"} else "Both"
-        if self.inventory_search_scope not in {"Resale", "Primary", "Both"}:
+        if self.category == "International":
+            self.inventory_search_scope = "International"
+        if self.inventory_search_scope not in {"Resale", "Primary", "Both", "International"}:
             frappe.throw(_("Inventory Search Scope must be Resale, Primary, or Both."))
         if not self.get("budget_currency"):
             self.budget_currency = _site_currency()
@@ -196,19 +202,53 @@ class LeadInterest(Document):
         property_requirement = is_property_requirement(
             self.category, self.get("international_type")
         )
-        destination_required = property_requirement or (
-            self.record_type == "International"
-            and self.get("international_type") not in {"Stocks", "Charity Work"}
+        from real_estate_crm_customs.preference_policy import (
+            validate_preferences, requested_min_beds, nanny_preference,
         )
-        if not migration and destination_required and not self.get("requested_destination"):
-            frappe.throw(_("A property Interest requires a Destination."), frappe.ValidationError)
-        if not migration and self.record_type == "International" and not self.get("international_country"):
+        if not migration and self.category == "International" and not self.get("international_country"):
             frappe.throw(_("An International Interest requires a Country."), frappe.ValidationError)
-        if not migration and self.category in {"Resale", "Primary"} and not self.get("requested_unit_type"):
-            frappe.throw(_("A Resale or Primary Interest requires a Unit Type."), frappe.ValidationError)
+        if not migration and self.category == "International" and not self.get("international_type"):
+            frappe.throw(_("An International Interest requires a subtype."), frappe.ValidationError)
+        try:
+            # Desk/API Int defaults cannot turn an unspecified minimum into zero.
+            if not self.is_new() and self.has_value_changed("requested_min_beds") and not self.has_value_changed("requested_min_beds_set"):
+                self.requested_min_beds_set = int(self.get("requested_min_beds") not in (None, ""))
+            if self.is_new() or self.has_value_changed("requested_finishing_type"):
+                from real_estate_crm_customs.preference_policy import finishing_preference
+                self.requested_finishing_type = finishing_preference(self.get("requested_finishing_type"))
+            minimum = requested_min_beds(self)
+            self.requested_min_beds = minimum
+            self.requested_min_beds_set = int(minimum is not None)
+            self.requested_nanny = nanny_preference(self.get("requested_nanny"))
+            snapshot = self.as_dict()
+            if not self.is_new():
+                from real_estate_crm_customs.preference_policy import choices
+                for dimension, fields in (("type", ("unit_category", "unit_type")),
+                                          ("place", ("destination", "developer", "project"))):
+                    key = dimension + "_choices"
+                    if not self.has_value_changed(key) and any(self.has_value_changed("requested_" + field) for field in fields):
+                        rows = choices(self, dimension)
+                        if len(rows) > 1:
+                            frappe.throw(_("Multiple preference choices cannot be edited using legacy scalar fields."))
+                        snapshot[key] = [{field: self.get("requested_" + field) for field in fields}] if any(
+                            self.get("requested_" + field) for field in fields) else []
+            if not migration:
+                validate_preferences(snapshot, require_destination=property_requirement)
+                for field in ("type_choices", "place_choices", "preference_choices_version",
+                              "requested_unit_category", "requested_unit_type", "requested_destination",
+                              "requested_project", "requested_developer"):
+                    self.set(field, snapshot.get(field))
+        except RequirementError as exc:
+            frappe.throw(str(exc), frappe.ValidationError)
+        if self.record_type == "Inventory Unit" and not self.is_new() and any(
+            self.has_value_changed(field) for field in ("type_choices", "place_choices", "requested_min_beds",
+                "requested_min_beds_set", "requested_nanny", "international_country", "international_type")
+        ):
+            from real_estate_crm_customs.preference_policy import evaluate_candidate
+            evaluation = evaluate_candidate(self, frappe.get_doc("Real Estate Unit", self.unit))
+            if not evaluation["eligible"]:
+                frappe.throw("; ".join(evaluation["gaps"]), frappe.ValidationError)
         self.requirement_budget_presence_version = 1
-        self._sync_requested_unit_category()
-        self._validate_requirement_relations()
 
     def _sync_requested_unit_category(self):
         """The Unit Type is authoritative; the Category only narrows the Unit Type choice."""
@@ -287,8 +327,8 @@ class LeadInterest(Document):
         if not is_buyer_role(party_type):
             frappe.throw(_("Lead Interests may only belong to Buyer leads."), frappe.ValidationError)
         valid_categories = {
-            "Inventory Unit": {"Resale", "Primary"},
-            "Request": {"Resale", "Primary", "Brokerage Request"},
+            "Inventory Unit": {"Resale", "Primary", "International"},
+            "Request": {"Resale", "Primary", "Brokerage Request", "International"},
             "Outsource": {"Outsource"},
             "International": {"International"},
         }
@@ -305,11 +345,13 @@ class LeadInterest(Document):
             frappe.throw(_("Only Inventory Unit interests may link a Real Estate Unit."))
         if self.record_type != "Inventory Unit":
             return
-        unit = frappe.db.get_value(
-            "Real Estate Unit", self.unit, ["inventory_type", "owner_lead", "listing_purpose"], as_dict=True
-        )
-        if not unit:
-            frappe.throw(_("Real Estate Unit {0} was not found.").format(self.unit), frappe.DoesNotExistError)
+        frappe.db.sql("SELECT `name` FROM `tabReal Estate Unit` WHERE `name` = %s FOR UPDATE", (self.unit,))
+        unit = frappe.get_doc("Real Estate Unit", self.unit)
+        if not (self.is_new() and creation_context_mode() == "migration"):
+            if not frappe.has_permission("Real Estate Unit", ptype="read", doc=unit):
+                frappe.throw(_("You cannot read this Unit."), frappe.PermissionError)
+            if unit.get("owner_lead") and not frappe.has_permission("CRM Lead", ptype="read", doc=unit.owner_lead):
+                frappe.throw(_("You cannot read this Unit's Owner."), frappe.PermissionError)
         if unit.inventory_type != self.category:
             frappe.throw(
                 _("Interest category {0} does not match Unit inventory type {1}.").format(
@@ -326,17 +368,17 @@ class LeadInterest(Document):
                 frappe.throw(_("Resale Interests require a Unit owned by an Owner lead."))
         if self.category == "Primary" and unit.owner_lead:
             frappe.throw(_("Primary Interests cannot use an Owner-owned Unit."))
-        if self.is_new() or self.has_value_changed("unit") or self.has_value_changed("deal_type"):
+        if (self.is_new() or self.has_value_changed("unit") or self.has_value_changed("deal_type")) and not (
+            self.is_new() and creation_context_mode() == "migration"
+        ):
             _validate_unit_listing_for_deal(self.get("deal_type"), unit.get("listing_purpose"), self.unit)
-            # The Unit picker is advisory. Imports and direct server callers
-            # also pass through this authoritative binding validation.
-            from real_estate_crm_customs.owner_workflow import unit_is_buyer_eligible
-
-            if not unit_is_buyer_eligible(unit):
-                frappe.throw(
-                    _("Unit {0} is not an active, Owner-verified listing and cannot be linked to a Buyer Interest.").format(self.unit),
-                    frappe.ValidationError,
-                )
+            from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
+            from real_estate_crm_customs.preference_policy import evaluate_candidate
+            if not unit_is_inventory_ready(unit, deal_type=self.get("deal_type")):
+                frappe.throw(_("Unit {0} is not an active, priced, Owner-verified listing.").format(self.unit), frappe.ValidationError)
+            evaluation = evaluate_candidate(self, unit)
+            if not evaluation["eligible"]:
+                frappe.throw("; ".join(evaluation["gaps"]), frappe.ValidationError)
 
     def after_insert(self):
         self._refresh_owner_unit_insights()

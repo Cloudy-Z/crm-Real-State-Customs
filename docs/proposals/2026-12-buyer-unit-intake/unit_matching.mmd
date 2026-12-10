@@ -1,17 +1,28 @@
+%% Internal commercial readiness is independent of optional private packet.
 flowchart TD
-    A["Save Unit: Owner action, Desk, API or import"] --> B{"Valid ownership, type and location?"}
-    B -->|No| C["Explain missing or conflicting fields"]
-    B -->|Yes| D["Save inventory; a price can be unknown"]
-    D --> E["After commit: evaluate Unit for existing open requests"]
-    R["Price recorded, listing approved or eligibility changed"] --> E
-    E --> F{"Available, correctly priced for this deal and eligible for Buyer matching?"}
-    F -->|No| G["No actionable suggestions; retire stale ones"]
-    F -->|Yes| H["Find compatible active Buyer requests and score the pairs"]
-    H --> I["Upsert one suggestion per request and Unit; no change to lead or offer"]
-    I --> J["Agent opens existing guided Match Requested Unit action"]
-    J --> K["Recheck access, request and Unit before linking"]
-    D --> P["Authorized user requests website publication"]
-    P --> Q{"Marketable and verified attachments complete?"}
-    Q -->|No| S["Keep off website; show missing items internally"]
-    Q -->|Yes| T["Publish approved listing fields and approved media only"]
-    T --> U["Recheck on status, delivery or evidence changes; remove if ineligible"]
+    A["Unit intake: Owner action, Desk, API or import"] --> B{"Valid identity, type, geography and ownership?"}
+    B -->|No| C["Reject conflicting or invalid fields"]
+    B -->|Yes| D["Save Available Unit; initial price optional on either path"]
+    D --> PM{"Owned Unit pricing method"}
+    PM -->|Owner Price| OP{"Applicable figures present?"}
+    OP -->|Missing| CP["Pricing Requested: Collect Owner Price"]
+    OP -->|Present| DP["Documents Pending"]
+    PM -->|Agent Pricing| AP["Agent Pricing: proposal and Owner decision required"]
+    CP -->|Owner figure confirmed| DP
+    AP -->|Owner accepts or sets figure| DP
+    DP --> LG["Private proof, ID and signed agreement approval"]
+    LG --> LI["Internal Listed lifecycle and verification schedule"]
+    D --> E["After commit: bounded Unit/request evaluation"]
+    LI --> E
+    CH["Meaningful price, criteria, eligibility or request changes"] --> E
+    E --> F{"Live commercial readiness and compatible open request?"}
+    F -->|No| G["No actionable pair; invalidate stale suggestions"]
+    F -->|Yes| H["Shared forward score and reasons; automatic cutoff Good 65"]
+    H --> I["Upsert unique request/Unit suggestion; no status, offer or Interest write"]
+    I --> J["Agent reviews in scoped Match Requested Unit action"]
+    J --> K["Final atomic submit: lock and recheck access, criteria, readiness and availability"]
+    K --> L["Fulfill request and create Matched replacement Interests"]
+    R["Five-minute durable repair; untouched history only baselined"] --> E
+    D --> PK["Optional private packet: layout, installment declaration/sheet, RTM photo"]
+    PK --> PN["Separate packet_ready result; absence never blocks commercial readiness"]
+    PN --> NO["No public site, feed, publishing state or publish action"]

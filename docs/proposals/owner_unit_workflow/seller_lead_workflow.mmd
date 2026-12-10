@@ -1,5 +1,5 @@
 ---
-title: Owner Lead guided workflow — implemented 29 Oct 2026
+title: Owner Lead guided workflow — December working-tree contract
 ---
 flowchart TD
     N([New / Fresh Owner Lead]) --> C[Call — Initial Qualification]
@@ -8,9 +8,13 @@ flowchart TD
     Q -->|Answered| I{Interested to list?}
     I -->|Not Interested| NI([No commercial action\nmanager may requalify])
     I -->|Interested| L[Owner Lead actions\nAdd Property / Follow-up Call / Explore Meeting]
-    L --> AP[Full sectioned Add Property intake\nOwner fixed; Resale Unit created]
+    L --> AP[Full sectioned Add Property intake\nOwner and Resale source fixed; price optional]
     AP --> PM{Pricing method}
-    PM -->|Owner Price| DP[Unit: Documents Pending\nnext: Listing Documents]
+    PM -->|Owner Price with applicable figure| DP[Unit: Documents Pending\nnext: Listing Documents]
+    PM -->|Owner Price without figure| CP[Pricing Requested\nPrice Decision: Collect Owner Price]
+    CP -->|Owner Set Price| DP
+    CP -->|Re-price| PR
+    CP -->|Declined| WD
     PM -->|Agent Pricing| PR[Unit: Pricing Requested\nnext: Agent Pricing]
     PR --> PP[Unit: Price Proposed\npricing basis + proposed price]
     PP --> PD{Owner decision}
@@ -19,11 +23,12 @@ flowchart TD
     PD -->|Decline| WD([Unit: Withdrawn])
     DP --> G{Private proof + Owner ID +\nagreement + applicable price pass gate?}
     G -->|No| DP
-    G -->|Yes| LI[Unit: Listed\nvisible to new Buyer matching]
+    G -->|Yes| LI[Unit: Listed\ncommercial readiness still checked]
     LI --> V[Auto-plan Unit Availability Verification\nEvent at listed date + 3 months]
     V --> DUE[Scheduler: Verification Due]
     DUE --> AV{Agent records Owner result}
-    AV -->|Still Available| LI
+    AV -->|Still Available and current evidence valid| LI
+    AV -->|Review Documents| DP
     AV -->|Temporarily unavailable| OM[Unit: Off Market\nfuture verification action]
     AV -->|Re-price| PR
     AV -->|Withdrawn / sold elsewhere| WD
@@ -31,3 +36,5 @@ flowchart TD
 
     B[Buyer Owner Meeting / Showing] -.projects Event and Unit row.-> L
     BUY[Buyer Interest: Negotiating / Closing / Signed] -.refreshes Owner rollup only.-> LI
+    LI --> CR["Internal commercial readiness: structure, price, evidence and availability"]
+    CR -.-> PK["Optional private packet is separate; no public publication"]

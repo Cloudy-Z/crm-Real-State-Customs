@@ -1,5 +1,5 @@
 ---
-title: Quarterly Owner availability verification — implemented sequence
+title: Quarterly Owner availability verification — December contract
 ---
 sequenceDiagram
     autonumber
@@ -21,7 +21,12 @@ sequenceDiagram
     Note over S,E: Repeated scheduler runs do not create duplicates
 
     A->>W: Record Owner verification outcome
-    alt Still Available
+    alt Review Documents
+        W->>U: Documents Pending
+        W->>E: Plan Listing Documents for legal evidence rebinding or renewal
+    else Still Available
+        W->>U: Recheck current price and legal evidence
+        Note over W,U: Missing or expired evidence rejects renewal - use Review Documents
         W->>U: Listed, optional price update, renew plus 3 months
         W->>E: Create next verification action/Event
     else Temporarily Unavailable

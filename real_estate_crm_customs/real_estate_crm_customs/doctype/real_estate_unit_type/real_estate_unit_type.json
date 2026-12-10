@@ -10,7 +10,9 @@
     "unit_type_name",
     "unit_category",
     "abbreviation",
-    "is_active"
+    "is_active",
+    "can_exist_outside_compound",
+    "room_counts_applicable"
   ],
   "fields": [
     {
@@ -46,18 +48,59 @@
       "in_list_view": 1,
       "in_standard_filter": 1,
       "label": "Active"
+    },
+    {
+      "fieldname": "can_exist_outside_compound",
+      "fieldtype": "Check",
+      "label": "Can Exist Outside Compound",
+      "default": "0",
+      "description": "Allows a Unit with an explicit Destination and no dummy Compound or Developer."
+    },
+    {
+      "fieldname": "room_counts_applicable",
+      "fieldtype": "Check",
+      "label": "Room Counts Applicable",
+      "default": "1",
+      "description": "Require confirmed actual bed and bath counts for inventory readiness; clear for types where these counts do not apply."
     }
   ],
   "links": [],
-  "modified": "2026-10-28 16:00:00.000000",
+  "modified": "2026-12-10 14:10:00.000000",
   "modified_by": "Administrator",
   "module": "Real Estate CRM Customs",
   "name": "Real Estate Unit Type",
   "owner": "Administrator",
   "permissions": [
-    {"create": 1, "delete": 1, "email": 1, "export": 1, "import": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
-    {"create": 1, "email": 1, "export": 1, "import": 1, "print": 1, "read": 1, "report": 1, "role": "Sales Manager", "share": 1, "write": 1},
-    {"read": 1, "report": 1, "role": "Sales User"}
+    {
+      "create": 1,
+      "delete": 1,
+      "email": 1,
+      "export": 1,
+      "import": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "role": "System Manager",
+      "share": 1,
+      "write": 1
+    },
+    {
+      "create": 1,
+      "email": 1,
+      "export": 1,
+      "import": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "role": "Sales Manager",
+      "share": 1,
+      "write": 1
+    },
+    {
+      "read": 1,
+      "report": 1,
+      "role": "Sales User"
+    }
   ],
   "search_fields": "unit_category",
   "sort_field": "unit_type_name",

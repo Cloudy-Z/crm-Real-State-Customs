@@ -1,71 +1,79 @@
-%% Core data model (custom app DocTypes + the CRM Lead they extend).
-%% "Real Estate Project" is the technical name of the Compound DocType.
+%% December working-tree model. Project is optional only for eligible Unit Types.
 erDiagram
-    CRM_LEAD ||--o{ LEAD_INTEREST : "has (Buyer only)"
-    CRM_LEAD ||--o{ LEAD_ACTION_EXECUTION : "has"
-    CRM_LEAD ||--o{ REAL_ESTATE_UNIT : "owns (Owner only, owner_lead)"
+    CRM_LEAD ||--o{ LEAD_INTEREST : "Buyer requirements and linked Units"
+    CRM_LEAD ||--o{ LEAD_ACTION_EXECUTION : "guided actions"
+    CRM_LEAD o|--o{ REAL_ESTATE_UNIT : "Owner only; assigned link immutable"
     CRM_LEAD ||--o{ LEAD_STATUS_TRANSITION : "status audit"
-    LEAD_INTEREST }o--o| REAL_ESTATE_UNIT : "unit (inventory Interests)"
+    LEAD_INTEREST }o--o| REAL_ESTATE_UNIT : "inventory binding"
     LEAD_INTEREST ||--o{ LEAD_INTEREST_TRANSITION : "row audit"
-    LEAD_ACTION_EXECUTION ||--o{ LEAD_ACTION_INTEREST_SCOPE : "scopes (child)"
+    LEAD_INTEREST ||--o{ LEAD_INTEREST_TYPE_CHOICE : "OR type alternatives"
+    LEAD_INTEREST ||--o{ LEAD_INTEREST_PLACE_CHOICE : "OR place alternatives"
+    LEAD_INTEREST_TYPE_CHOICE }o--o| REAL_ESTATE_UNIT_TYPE : "optional specific type"
+    LEAD_INTEREST_TYPE_CHOICE }o--o| REAL_ESTATE_UNIT_CATEGORY : "category"
+    LEAD_INTEREST_PLACE_CHOICE }o--|| REAL_ESTATE_DESTINATION : "required in each branch"
+    LEAD_INTEREST_PLACE_CHOICE }o--o| PROPERTY_DEVELOPER : "optional restriction"
+    LEAD_INTEREST_PLACE_CHOICE }o--o| REAL_ESTATE_PROJECT : "optional Compound or Phase"
+    LEAD_INTEREST ||--o{ REAL_ESTATE_MATCH_SUGGESTION : "candidate request"
+    REAL_ESTATE_UNIT ||--o{ REAL_ESTATE_MATCH_SUGGESTION : "candidate Unit"
+    REAL_ESTATE_UNIT o|--o| REAL_ESTATE_MATCHING_STATE : "durable cursor and fingerprint"
+    LEAD_ACTION_EXECUTION ||--o{ LEAD_ACTION_INTEREST_SCOPE : "Buyer scope children"
     LEAD_ACTION_INTEREST_SCOPE }o--|| LEAD_INTEREST : "locks"
     LEAD_ACTION_EXECUTION }o--o| EVENT : "calendar projection"
-    LEAD_ACTION_EXECUTION }o--o| REAL_ESTATE_UNIT : "unit"
-    REAL_ESTATE_UNIT ||--o{ UNIT_SCHEDULED_SHOWING : "showings (child)"
-    REAL_ESTATE_UNIT }o--|| REAL_ESTATE_PROJECT : "project (Compound or Phase)"
-    REAL_ESTATE_UNIT }o--o| REAL_ESTATE_UNIT_TYPE : "physical_unit_type"
-    REAL_ESTATE_UNIT }o--o| REAL_ESTATE_UNIT_CATEGORY : "unit_category"
-    REAL_ESTATE_UNIT_TYPE }o--o| REAL_ESTATE_UNIT_CATEGORY : "unit_category"
-    REAL_ESTATE_PROJECT }o--o| REAL_ESTATE_PROJECT : "parent_compound (Phase to Compound)"
-    REAL_ESTATE_PROJECT }o--o| PROPERTY_DEVELOPER : "developer"
-    REAL_ESTATE_PROJECT }o--o| REAL_ESTATE_DESTINATION : "destination"
-    REAL_ESTATE_PROJECT ||--o{ COMPOUND_AMENITY : "amenities (child)"
+    LEAD_ACTION_EXECUTION }o--o| REAL_ESTATE_UNIT : "Owner Unit scope"
+    REAL_ESTATE_UNIT ||--o{ UNIT_SCHEDULED_SHOWING : "showing projection"
+    REAL_ESTATE_UNIT ||--o{ REAL_ESTATE_UNIT_DOCUMENT : "private legal evidence"
+    REAL_ESTATE_UNIT ||--o{ FILE : "distinct private legal or packet fields"
+    REAL_ESTATE_UNIT }o--o| REAL_ESTATE_PROJECT : "optional for standalone types"
+    REAL_ESTATE_UNIT }o--|| REAL_ESTATE_DESTINATION : "one actual location"
+    REAL_ESTATE_UNIT }o--|| REAL_ESTATE_UNIT_TYPE : "one physical type"
+    REAL_ESTATE_UNIT_TYPE }o--o| REAL_ESTATE_UNIT_CATEGORY : "category"
+    REAL_ESTATE_PROJECT }o--o| REAL_ESTATE_PROJECT : "Phase parent Compound"
+    REAL_ESTATE_PROJECT }o--o| PROPERTY_DEVELOPER : "canonical Developer"
+    REAL_ESTATE_PROJECT }o--o| REAL_ESTATE_DESTINATION : "canonical Destination"
+    REAL_ESTATE_DESTINATION }o--o| COUNTRY : "International country authority"
+    REAL_ESTATE_PROJECT ||--o{ COMPOUND_AMENITY : "amenity children"
     COMPOUND_AMENITY }o--|| REAL_ESTATE_AMENITY : "amenity"
-    PROPERTY_DEVELOPER ||--o{ DEVELOPER_FOUNDER : "founders (child, optional)"
-
+    PROPERTY_DEVELOPER ||--o{ DEVELOPER_FOUNDER : "optional founder children"
     CRM_LEAD {
-        Select party_type "Buyer | Owner (only role authority)"
-        Select status "read-only rollup"
-        Select interest_status "Interested | Not Interested (read-only)"
-        Select owner_intent "Sell | Rent | Sell or Rent"
-        Phone whatsapp_number
-        Int no_answer_consecutive_count
-        Int no_answer_total_count
-        Data lead_age "hourly job"
+        Select party_type "Buyer or Owner only"
+        Select status "read-only role-specific rollup"
+        Check investor "Buyer only"
+        Select owner_intent "defaults new Unit purpose only"
     }
     LEAD_INTEREST {
-        Select record_type "Inventory Unit | Request | Outsource | International"
-        Select category "Resale | Primary | Brokerage Request | International | Outsource"
-        Select deal_type "Buy | Rent"
-        Select workflow_status "15 states, system-set"
-        Link unit
-        Link requested_destination
-        Currency requested_budget
+        Select record_type "Inventory Unit or Request or legacy subtype"
+        Select deal_type "Buy or Rent"
+        Select workflow_status "workflow authority"
+        Int preference_choices_version "explicit clears versus legacy fallback"
+        Int requested_min_beds "presence flag distinguishes blank and zero"
+        Select requested_nanny "Any or Required"
         Data contract_reference
         Date contract_signed_date
     }
-    LEAD_ACTION_EXECUTION {
-        Select action_type
-        Select purpose
-        Select workflow_status "Planned | Due | In Progress | Completed | Cancelled | Rescheduled | Missed"
-        Select scope_type "Lead | Interest | Batch"
-        Link seller_lead "Related Owner Lead"
-        Data client_request_id "idempotent replay"
-    }
     REAL_ESTATE_UNIT {
-        Data sku "generated"
-        Select inventory_type "Resale | Primary | International"
-        Select listing_purpose "For Sale | For Rent | For Sale or Rent"
-        Select status "Available | Reserved | Sold | Rented"
-        Link master_compound "read-only"
-        Currency paid
-        Currency over_price
-        Currency remaining
-        Currency total_gross "calculated"
-        Currency rental_monthly_rate
+        Data sku "immutable; STND namespace for standalone"
+        Data unit_identity_key "unique scoped Unit Number hash"
+        Check fast_selling "Unit only"
+        Select inventory_type "Resale or Primary or International"
+        Select listing_purpose "stored; hidden from agent controls"
+        Select status "Available or Reserved or Sold or Rented"
+        Select listing_status "separate Owner approval lifecycle"
+        Check room_counts_confirmed
+        Check sale_price_set
+        Select over_type "Net or Gross"
+        Currency total_selling_price "server calculated"
+        Select installments_status "packet declaration only"
+        Attach unit_layout "private optional packet"
+        Attach payment_sheet "private optional packet"
+        Attach unit_photo "private optional packet"
     }
-    REAL_ESTATE_PROJECT {
-        Data project_name
-        Select record_type "Compound | Phase"
-        Link parent_compound
+    REAL_ESTATE_UNIT_TYPE {
+        Check can_exist_outside_compound
+        Check room_counts_applicable
+    }
+    REAL_ESTATE_MATCH_SUGGESTION {
+        Data pair_key "unique request and Unit"
+        Float score "numeric Good or better"
+        Check is_active
+        Check dismissed
     }

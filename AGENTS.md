@@ -4,15 +4,16 @@ This file is the working memory of the project. Read it fully before you change 
 
 The human-readable explanation of the same system is in [`docs/TECHNICAL_GUIDE.md`](docs/TECHNICAL_GUIDE.md). Editable Mermaid diagrams are in [`docs/diagrams/`](docs/diagrams/).
 
-> Snapshot: updated 29 Oct 2026 for the Owner Lead / Unit listing workflow release. Current verification baseline: **144 backend tests OK, 159/159 frontend tests (11 files)**. If the code and this file disagree, the code wins. Fix this file in the same commit.
+> Snapshot: December implementation, reviewed 10 December 2026, backend `main` and portal `develop`. Actual commands, counts, site migrations and deployments belong in [release validation](docs/RELEASE_VALIDATION.md). If code and docs disagree, inspect the code and update the affected contract together.
 
-### Pending December design — not released
+### December contract
 
-Read the [10 December design](docs/proposals/2026-12-buyer-unit-intake/README.md) and its [staging checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md) before changing requirement storage, Unit creation, Owner intake or matching. The test counts above are October results, not verification of this proposal.
+Read the [implemented December contract](docs/proposals/2026-12-buyer-unit-intake/README.md), [Smart Match guide](docs/SMART_MATCH.md) and [acceptance checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md) before editing criteria, Unit intake, pricing or suggestions. Fast Selling is Unit-only; Investor is Buyer-only. Owner intake locks current Owner and Resale source. Either pricing path may start without a figure; unpriced Owner Price uses **Price Decision — Collect Owner Price**, not an agent proposal.
 
-Keep one physical type/location per Unit; multi-select belongs to Buyer alternatives. Preserve legacy Brokerage history and stored sale/rent purpose even when their controls disappear. Separate saving an unpriced Unit, Buyer eligibility, and public website publication. Matching on Unit creation must suggest a pair, not create a Buyer Interest outside the guided action. The website target, Fast Selling tag scope and WhatsApp finance reference are approval items in the design.
+Buyer type/place child rows are OR alternatives within each dimension and AND across dimensions. Save, Owner approval, commercial readiness and private packet completeness are separate. Commercial readiness is independent of optional packet media/installments and applies to Primary and historical inventory too. No public site, feed or publishing work is included. Reverse suggestions remain internal candidates reviewed through the existing scoped action; they never create offers or Interests automatically.
 
-When behavior changes, update this guide, the portal `AGENTS.md`, the human technical guide, the affected Mermaid sources and acceptance tests in the same release. Mark proposals implemented only after identifying the actual commits and recording what was tested.
+When behavior changes, update both agent guides, the technical guide, relevant Mermaid sources and acceptance cases in the same release. Do not present earlier October test totals as December verification.
+
 
 ---
 
@@ -60,13 +61,9 @@ Breaking any of these has already caused production incidents or violates an exp
 10. **Meeting purposes are exactly** `Explore Meeting` (any category), `Owner Meeting` (Resale Unit with an Owner Lead), and `Developer Meeting` (Primary Unit with a Developer). There is no general meeting.
 11. **Destination is required** on property requirements. Budgets are Currency, with `*_set` presence flags so that blank is not treated as zero.
 12. **Rent exists only under Resale.** Inventory Type is `Resale | Primary | International`. `Listing Purpose` is `For Sale | For Rent | For Sale or Rent`. Interest `deal_type` is `Buy | Rent`. A signed Rent deal makes the Unit `Rented`, not `Sold`.
-13. **Unit financial formula** (`unit_financials.py`, `Decimal`, `ROUND_HALF_UP`):
-    - Total Price Net = Paid + Over Net + Remaining
-    - Property Taxes = Paid × 2.5%
-    - Commission = Total Price Net × 2.5%
-    - Total Gross = Paid + (Over Net + Property Taxes + Commission) + Remaining
-    - If Over Price is entered as gross (`over_is_gross`): Over Net = (Over Price − 5% × Paid − 2.5% × Remaining) / 1.025
-14. **Owner listing eligibility is server-enforced.** A Unit linked to an Owner must be `Listed` (or in the 14-day resolution grace after Verification Due), available, correctly priced, and have accepted **privately uploaded** ownership/ID evidence plus a signed, privately uploaded listing agreement before new Buyer matching or direct Interest binding. Primary Units and historical Units without an Owner listing state are unaffected.
+13. **Unit financial formula** (`unit_financials.py`, Decimal, ROUND_HALF_UP): Original = Paid + Remaining. Net Over is entered directly or reverse-calculated from Gross Over as `(Over Price − 0.05 × Paid − 0.025 × Remaining) / 1.025`. Tax = 2.5% of Paid; Total Price Net = Paid + Over Net + Remaining; commission = 2.5% of Total Price Net. Gross Over = Over Net + tax + commission. Down = Paid + Gross Over + Paid Maintenance only when included. Total Selling Price = Down + Remaining (`total_gross` compatibility). Remaining Maintenance is separate. Gross-entry rounding residual reconciles to commission. Missing inputs stay unknown; never reprice historical Sold/Rented records or status-only saves. See the [worked example](docs/proposals/2026-12-buyer-unit-intake/README.md#gross-and-net-financial-calculation).
+14. **Commercial eligibility is server-enforced.** `inventory_readiness.py` checks saved/Available structure, active type/geography, positive area, applicable confirmed room counts and transaction price. Owned inventory additionally needs current Listed/Verification Due eligibility and private Unit-bound proof/ID/agreement. Blank Owner lifecycle is not clearance. Primary and historical Units also pass this gate. `ready`/`missing` are independent of private `packet_ready`/`packet_missing`; no website publication exists.
+
 15. **Migrations are additive and idempotent.** Never drop columns or delete user data in a patch. Never call `frappe.db.commit()` in code reachable from `after_migrate`. Wrap per-record repair in savepoints and log skipped records instead of failing the whole migrate.
 16. **The user's process:** for complex workflow or data changes, first deliver a design with **editable Mermaid** diagrams. Get approval, then code. Review every affected DocType JSON, controller, API, patch and UI **before** editing to avoid repeated field/schema failures.
 
@@ -75,9 +72,13 @@ Breaking any of these has already caused production incidents or violates an exp
 ```
 real_estate_crm_customs/
   hooks.py                 after_install/after_migrate, scheduler, doc_events, fixtures
-  api.py                   ~4100 lines: whitelisted API, action engine, Smart Match, guards
+  api.py                    whitelisted API, action engine, Smart Match, guards
   interest_workflow.py     Interest lifecycle: ALLOWED_TRANSITIONS, locks, closing, Buyer Lead rollup, legacy promotion
   owner_workflow.py        Owner Lead/Unit acquisition, pricing, documents, listing gate, view/count APIs, daily verification
+  preference_policy.py     linked alternatives, relation validation, shared candidate/profile policy
+  inventory_readiness.py   commercial readiness and separate private packet completeness
+  owner_evidence.py        private legal File association/claim rules
+  reverse_matching.py      after-commit suggestions, durable cursors, live permissions and repair
   requirement_policy.py    pure validators: currency/presence flags, delivery date, scope, deal type, listing purposes
   party_roles.py           canonical role helpers (Buyer/Owner, legacy Seller alias)
   lead_role_migration.py   role repair, saved-view filter/route repair, enforce_canonical_party_role_schema
@@ -90,8 +91,8 @@ real_estate_crm_customs/
   fixtures/custom_field.json   CRM Lead + User custom fields (synced by fixtures)
   patches.txt              [pre_model_sync] / [post_model_sync] sections (both headers required)
   patches/v16_0/*.py       additive, idempotent patches
-  real_estate_crm_customs/doctype/<19 DocTypes>   JSON + same-name .py controller each
-tests/                     12 pure-Python test modules (no bench needed)
+  real_estate_crm_customs/doctype/   JSON + same-name .py controller each
+tests/                     pure-Python policy/schema tests (no bench needed)
 docs/                      TECHNICAL_GUIDE.md, diagrams/*.mmd, proposals/
 tools/compound_import/     workbook builder/verifier for Compound + Phase + Amenity import
 ```
@@ -100,11 +101,13 @@ Key DocTypes (all in module `Real Estate CRM Customs`):
 
 | DocType | Notes |
 |---|---|
-| `Real Estate Unit` | `allow_import`, `track_changes`, `track_views`. Owner listing fields are workflow-controlled: pricing method/status, proposal, documents, agreement, verification dates and Buyer counters. Read-only projections include master compound, destination, developer, SKU, financial totals, delivery status, closing links and counters. Children: `Unit Scheduled Showing`, `Real Estate Unit Document`. |
+| `Real Estate Unit` | `allow_import`, `track_changes`, `track_views`. Owner listing fields are workflow-controlled: pricing method/status, proposal, documents, agreement, verification dates and Buyer counters. Read-only projections include master compound, SKU, financial totals, delivery status, closing links and counters. Compound geography is projected; standalone types require explicit Destination. Fast Selling is Unit-only; assigned Owner is immutable. Children: `Unit Scheduled Showing`, `Real Estate Unit Document`. |
 | `Real Estate Project` (Compound) | `allow_import`, `track_changes`. `record_type` Compound/Phase. A Phase inherits Developer and Destination from `parent_compound`. Status is optional. Old `phases` child table is legacy and read-only. Child: `Real Estate Compound Amenity`, `Real Estate Compound Unit Type`. |
 | `Property Developer` | Only `developer_name` is required. `founded_year` is an optional **Date** (label "Founded In"). Founders child rows are optional; empty rows are dropped. |
 | `Real Estate Destination`, `Real Estate Amenity`, `Real Estate Unit Type`, `Real Estate Unit Category` | Importable masters. Unit Type links to a Unit Category. |
 | `Lead Interest` | `track_changes`. Required: lead, record_type, category, deal_type, workflow_status. Holds the requirement snapshot, contract fields, replacement links, and deletion-request fields. |
+| `Lead Interest Type Choice`, `Lead Interest Place Choice` | Child rows for validated type/place alternatives; scalar fallback only for legacy records. |
+| `Real Estate Match Suggestion`, `Real Estate Matching State` | Internal pair candidates and durable matching cursors/control boundary; not importable or a workflow Interest. |
 | `Lead Interest Transition`, `Lead Status Transition` | Audit logs. Never importable. |
 | `Lead Action Execution` + child `Lead Action Interest Scope` | Action records. `scope_type` is Lead, Interest, Batch or Unit. Buyer scope uses Interests; Owner Unit actions never carry Interest scopes. `client_request_id` makes submits idempotent. `seller_lead` is labelled "Related Owner Lead" (fieldname kept for compatibility). |
 | `Lead Interested Unit` | Legacy mirror child table on CRM Lead. |
@@ -120,7 +123,7 @@ Import policy: the 7 masters are importable. Workflow and audit DocTypes (Intere
 - WhatsApp: the agent types a subject, the system records it (`record_whatsapp_subject`), and then opens the chat.
 
 ### 5.2 Allowed Lead-level actions (`_allowed_action_definitions`, api.py)
-- **Owner Leads use the independent `owner_workflow.py` action service**, not the Buyer action engine. Its Lead-level actions are Initial Qualification Call, Add Property, General Follow-up, and Explore Meeting; Unit-level actions are Agent Pricing, Price Decision, Listing Documents and Availability Verification.
+- **Owner Leads use the independent `owner_workflow.py` action service**, not the Buyer action engine. Its Lead-level actions are Initial Qualification Call, Add Property, General Follow-up, and Explore Meeting; Unit-level actions are Agent Pricing, Price Decision (including Collect Owner Price), Listing Documents and Availability Verification.
 - Buyer that is not yet Interested: only **Call → Initial Qualification**.
 - Interested Buyer: **Add Interest** (Requirements Discovery), **Call** (General Follow-up), **Meeting** (Explore Meeting), plus **Send Offer** (Batch) when there are Matched Interests with no open action.
 
@@ -169,12 +172,13 @@ Matched alone does not move the Lead. A rejected offer therefore drops the Lead 
 - `release_rented_unit` (manager only): moves a Rented Unit back to Available but marks its Owner listing Verification Due and creates/reconciles an Owner confirmation action before it becomes Buyer-matchable again.
 - Agents cannot set Unit status to Reserved, Sold or Rented by hand.
 
-### 5.8 Smart Match (`get_smart_matched_units` → `get_available_units_for_selection` → `_score_property_match`)
-- **Hard filters:** status Available; owned Units must pass `unit_is_buyer_eligible` (Listed or limited Verification Due grace); `listing_purpose` fits the deal type (`listing_purposes_for_deal`); inventory type within the search scope (`Resale | Primary | Both`); Rent searches Resale only; a Compound filter includes its Phases through `master_compound`.
-- **Relation validation:** the Compound must belong to the selected Destination and Developer, and the Unit Type must belong to the selected Unit Category.
-- **Weights:** Destination 30, Budget 30, Unit Type 22, Compound 16, Developer 12, Delivery 12, Finishing 10. Score = weighted sum / applicable weight × 100.
-- **Budget bands:** within budget 1.0; up to 10% over 0.75; up to 20% over 0.45; more 0. Rent deals compare the monthly rent budget.
-- **Levels:** Excellent ≥ 85, Good ≥ 65, Possible ≥ 40, otherwise Alternative. "Unscored" when no criteria are given. Each card returns at most 4 reasons and 3 gaps. Results are sorted by score descending, then price ascending.
+### 5.8 Smart Match and reverse suggestions
+
+Use [docs/SMART_MATCH.md](docs/SMART_MATCH.md) for maintained ranking, APIs and examples. Forward picker, manual binding and reverse evaluation share `preference_policy.py` and the live commercial readiness gate. Explicit type/place alternatives, minimum beds, Required Nanny and International country are hard constraints. Compound includes Phases; one Phase excludes siblings. Domestic scope is Resale / Primary / Both; Rent is Resale only; International Real Estate requires exact verified Country.
+
+Weights remain Destination 30, Budget 30, Unit Type 22, Compound 16, Developer 12, Delivery 12 and Finishing 10. Entered down-payment/monthly-installment budgets each add applicable weight 12 but unknown financing earns no credit. Each dimension scores once, not once per selected option. Levels: Excellent ≥85, Good ≥65, Possible ≥40, otherwise Alternative; no scored criteria means Unscored. Unknown prices/financing and mismatched currencies never become affordability facts.
+
+Reverse suggestions require Good or better with actual reasons, an open active Requested property Interest and an Interested Buyer. They are unique per request/Unit, generated after commit in durable bounded pages, repaired every five minutes and checked live on read. Install/migrate initializes indexes/boundary without historical match backfill. Suggestion access requires request, Buyer, Unit and related Owner access. Review uses Match Requested Unit and final atomic revalidation; no automatic Interest, counter, reservation, offer or Event.
 
 ### 5.9 Permissions
 - "Manager" means `System Manager` or `Sales Manager` (`_is_manager`).
@@ -216,6 +220,8 @@ real_estate_crm_customs.patches.v16_0.closing_requirements_and_meetings
 real_estate_crm_customs.patches.v16_0.compound_phases_and_unit_categories
 real_estate_crm_customs.patches.v16_0.rename_seller_to_owner_and_rentals
 real_estate_crm_customs.patches.v16_0.owner_unit_listing_workflow
+real_estate_crm_customs.patches.v16_0.unit_intake_financial_readiness
+real_estate_crm_customs.patches.v16_0.buyer_preference_choices
 ```
 
 A Frappe patch runs once per site (it is recorded in `Patch Log`). To run new logic, add a **new** patch line. Do not edit an old patch and expect it to run again.
@@ -266,7 +272,7 @@ yarn build          # vite build --base=/assets/crm/frontend/ && copy-html-entry
 git checkout -- auto-imports.d.ts components.d.ts   # if only regenerated
 ```
 
-There is no local bench or site database in the agent sandbox. Real migrations happen only on Frappe Cloud, so tests must emulate lifecycle order, historical data, and Frappe parsing rules.
+See [release validation](docs/RELEASE_VALIDATION.md) for actual December results; command examples are not pass claims. There is no local bench or site database in the agent sandbox. Real migrations happen only on Frappe Cloud, so tests must emulate lifecycle order, historical data, and Frappe parsing rules.
 
 ## 9. Deployment
 
@@ -290,6 +296,8 @@ There is no local bench or site database in the agent sandbox. Real migrations h
 | Patch registry read as an app name | `patches.txt` lacked a complete section header | Both `[pre_model_sync]` and `[post_model_sync]` are required; a test enforces it. |
 | v16 sync failed on child DocType | Child DocType had no Python controller | Every DocType needs a controller file; a test enforces it. |
 | Link filter tuple validation error | `link_filters` used object syntax | Use four-value rows. |
+| Fresh v16 CRM install fails on duplicate Email Template reference_doctype | Frappe v16 already owns that field | Portal crm/install.py adds only fields missing from current meta, preserving core fields. |
+| Owner price/document action raises TimestampMismatch | Nested Unit save refreshes Owner Lead rollup before the outer action saves its Lead copy | Preserve timestamp synchronization across the shared action path; cover with real v16 QA and record results in release validation. |
 | `after_migrate` stopped on one bad Interest (Resale vs Primary) | Migration copied contradictory legacy data | Derive the category from the Unit, use per-record savepoints, log and continue. |
 | Developer JSON failed to parse after a GitHub web edit | Hand edit left invalid JSON that Frappe's `orjson` rejects | Always validate JSON with orjson. Int→Date needed a pre-model conversion patch. |
 | `A Developer requires at least one founder.` | Controller rule plus required child field | Only Developer Name is required; empty founder rows are dropped. |
@@ -302,12 +310,14 @@ General diagnosis method: find the exact lifecycle phase that fails (patch disco
 ## 11. Owner workflow — implemented contract
 
 - **Service:** `owner_workflow.py` is intentionally separate from Buyer `Lead Interest` lifecycle. Both write `Lead Action Execution`, but Owner Unit actions use `scope_type = Unit` and are excluded from Interest-scope migration.
-- **Cycle:** Initial qualification call → full sectioned Add Property intake → either Agent Pricing → Price Decision or Owner Price → Documents Collection → Listed → recurring Availability Verification every three months. Notes remain optional; each completed row creates at most one successor action/Event.
-- **Evidence gate:** Listing requires a sale/rent price appropriate to Listing Purpose, ownership proof, Owner ID/passport, agreement type and signed date. Optional uploaded evidence must be private. No scheduler marks a Unit available by itself.
-- **Visibility:** `unit_is_buyer_eligible()` is used by Smart Match, manual Unit selection and direct Buyer binding. `LeadInterest.validate` is the final backstop.
+- **Cycle:** Initial qualification call → full sectioned Add Property intake → either Agent Pricing → Price Decision, or Owner Price → Collect Owner Price when missing → Documents Collection → Listed → recurring Availability Verification every three months. Notes remain optional; each completed row creates at most one successor action/Event.
+- **Evidence gate:** Listing requires a sale/rent price appropriate to Listing Purpose, ownership proof, Owner ID/passport, agreement type and signed date. Required proof/ID/agreement uploads must be private, distinct and correctly Unit-bound. Packet layout/sheet/photo files are optional for commercial readiness and remain private. No scheduler marks a Unit available by itself.
+- **Visibility:** `unit_is_buyer_eligible()` supplies the Owner lifecycle check inside the stricter commercial readiness policy used by Smart Match, manual selection and direct binding. `LeadInterest.validate` is the final backstop.
 - **Buyer linkage:** Buyer Owner Meetings and Showings continue to create their Owner Lead/Unit projections. Buyer closing and lease-release events refresh Owner rollups without changing Buyer authority.
 - **Quarterly job:** `run_daily_listing_verification` changes a due Listed Unit to Verification Due, creates exactly one open verification action/Event, and logs a manager-visible comment after seven overdue days. After 14 days it is no longer matched to newly created Buyer Interests.
 - **Insights:** `Lead Interest` hooks refresh distinct active/total Buyer counts on each linked Unit. Portal Unit forms call `log_unit_view` because `frappe.client.get` does not write View Log; the form displays view and Buyer counters.
+- **Evidence recovery:** Availability Verification → Review Documents moves to Documents Pending for legal File rebinding/renewal. Still Available rechecks legal/price evidence and cannot approve an expired/missing agreement.
+- **Add Property entry:** Interested Owner only; direct/current-open Add Property both use the atomic Owner action service, while a different open Lead action blocks intake. Preserve the nested rollup timestamp synchronization so real Frappe saves do not raise TimestampMismatch.
 - **Manager recovery:** Only a manager may reactivate Withdrawn Units or return a Rented Unit to market; the latter requires fresh Owner verification.
 
 ## 12. Working style expected by the user

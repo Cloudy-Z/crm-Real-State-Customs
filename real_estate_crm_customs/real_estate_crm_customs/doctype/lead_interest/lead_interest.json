@@ -19,6 +19,12 @@
   "section_request",
   "request_status",
   "request_notes",
+  "type_choices",
+  "place_choices",
+  "preference_choices_version",
+  "requested_min_beds",
+  "requested_min_beds_set",
+  "requested_nanny",
   "requested_destination",
   "requested_area",
   "requested_unit_category",
@@ -88,18 +94,18 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Category",
+   "label": "Inventory Type (Legacy Brokerage retained)",
    "options": "Resale\nPrimary\nBrokerage Request\nInternational\nOutsource",
    "reqd": 1
   },
   {
    "default": "Buy",
-   "description": "Buy or Rent. Rent is available for Resale and Brokerage requirements and matches only Units listed for rent.",
+   "description": "Buy or Rent. Rent searches Resale inventory and uses monthly rent.",
    "fieldname": "deal_type",
    "fieldtype": "Select",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Deal Type",
+   "label": "Category",
    "options": "Buy\nRent",
    "reqd": 1
   },
@@ -240,7 +246,7 @@
    "fieldname": "inventory_search_scope",
    "fieldtype": "Select",
    "label": "Inventory Search Scope",
-   "options": "Resale\nPrimary\nBoth",
+   "options": "Resale\nPrimary\nBoth\nInternational",
    "description": "Search preference; selected inventory Interests retain their actual category."
   },
   {
@@ -264,8 +270,9 @@
   },
   {
    "fieldname": "requested_finishing_type",
-   "fieldtype": "Data",
-   "label": "Requested Finishing"
+   "fieldtype": "Select",
+   "label": "Finishing Status",
+   "options": "\nCore & Shell\nSemi-Finished\nFully Finished\nUltra Super Lux"
   },
   {
    "fieldname": "requested_delivery_time",
@@ -461,11 +468,52 @@
    "default": "0",
    "hidden": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "type_choices",
+   "fieldtype": "Table",
+   "label": "Unit Category / Type Alternatives",
+   "options": "Lead Interest Type Choice"
+  },
+  {
+   "fieldname": "place_choices",
+   "fieldtype": "Table",
+   "label": "Location Alternatives",
+   "options": "Lead Interest Place Choice"
+  },
+  {
+   "fieldname": "preference_choices_version",
+   "fieldtype": "Int",
+   "label": "Preference Choices Version",
+   "default": "0",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_min_beds",
+   "fieldtype": "Int",
+   "label": "Minimum No. of Beds",
+   "description": "Blank means no constraint; zero is an explicit minimum."
+  },
+  {
+   "fieldname": "requested_min_beds_set",
+   "fieldtype": "Check",
+   "label": "Minimum Beds Provided",
+   "default": "0",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_nanny",
+   "fieldtype": "Select",
+   "label": "Nanny",
+   "options": "Any\nRequired",
+   "default": "Any"
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-28 19:00:00.000000",
+ "modified": "2026-12-10 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Real Estate CRM Customs",
  "name": "Lead Interest",

@@ -9,6 +9,7 @@
   "field_order": [
     "destination_name",
     "destination_code",
+    "country",
     "is_active",
     "description"
   ],
@@ -30,6 +31,14 @@
       "unique": 1
     },
     {
+      "fieldname": "country",
+      "fieldtype": "Link",
+      "label": "Country",
+      "options": "Country",
+      "in_standard_filter": 1,
+      "description": "Required for matching International real-estate inventory; never inferred from its name."
+    },
+    {
       "default": "1",
       "fieldname": "is_active",
       "fieldtype": "Check",
@@ -49,7 +58,7 @@
       "link_fieldname": "destination"
     }
   ],
-  "modified": "2026-10-27 18:30:00.000000",
+  "modified": "2026-12-10 14:00:00.000000",
   "modified_by": "Administrator",
   "module": "Real Estate CRM Customs",
   "name": "Real Estate Destination",

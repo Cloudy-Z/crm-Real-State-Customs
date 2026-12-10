@@ -75,6 +75,10 @@ def inventory_categories(scope=None, category="Resale", deal=None):
     if deal == DEAL_RENT:
         # Only owner-listed Resale Units can be rented.
         return ["Resale"]
+    if category == "International":
+        if scope not in (None, "", "International"):
+            raise RequirementError("International requirements search International inventory only.")
+        return ["International"]
     resolved = scope or (category if category in ("Resale", "Primary") else "Both")
     if resolved not in ("Resale", "Primary", "Both"):
         raise RequirementError("Inventory search scope must be Resale, Primary, or Both.")
@@ -82,7 +86,7 @@ def inventory_categories(scope=None, category="Resale", deal=None):
 
 
 def is_property_requirement(category, international_type=None):
-    return category in ("Resale", "Primary", "Brokerage Request") or (
+    return category in ("Resale", "Primary", "Rent", "Brokerage Request") or (
         category == "International" and international_type == "Real Estate"
     )
 
@@ -90,11 +94,19 @@ def is_property_requirement(category, international_type=None):
 def requirement_snapshot(payload, currency=None, required_total=False):
     """Normalize requirement input. ``required_total`` means the deal's main budget is required:
     the total budget for Buy, or the monthly rent for Rent."""
-    deal = deal_type(payload.get("deal_type"), payload.get("interest_category"))
+    from real_estate_crm_customs.preference_policy import normalize_snapshot
+    category = payload.get("interest_category")
+    if category == "Rent":
+        category = "Resale"
+        if payload.get("deal_type") not in (None, "", "Rent"):
+            raise RequirementError("Rent inventory requires Category Rent.")
+    deal = deal_type("Rent" if payload.get("interest_category") == "Rent" else payload.get("deal_type"), category)
     renting = deal == DEAL_RENT
-    categories = inventory_categories(payload.get("inventory_search_scope"), payload.get("interest_category"), deal)
+    categories = inventory_categories(None if category == "International" else payload.get("inventory_search_scope"), category, deal)
     snapshot = {
         "deal_type": deal,
+        "international_type": payload.get("international_type") if category == "International" else None,
+        "international_country": payload.get("international_country") if category == "International" else None,
         "requested_destination": payload.get("preferred_destination") or None,
         "requested_unit_category": payload.get("preferred_unit_category") or None,
         "requested_unit_type": payload.get("preferred_unit_type") or None,
@@ -114,7 +126,7 @@ def requirement_snapshot(payload, currency=None, required_total=False):
     for field in BUDGET_AMOUNT_FIELDS:
         snapshot[field + "_set"] = int(snapshot[field] is not None)
     snapshot["requirement_budget_presence_version"] = 1
-    return snapshot
+    return normalize_snapshot(payload, snapshot)
 
 
 BUDGET_AMOUNT_FIELDS = (

@@ -1,34 +1,43 @@
-%% System architecture: two repositories, one Frappe site.
-%% Edit freely; render with any Mermaid viewer (GitHub renders .mmd inside ```mermaid blocks).
+%% Two repositories, one Frappe v16 site; no public catalogue/feed.
 flowchart LR
-    subgraph Browser["Agent browser"]
-        Portal["CRM portal /crm<br/>Vue 3 + frappe-ui<br/>(repo: crm-Real-State, branch develop)"]
-        Desk["Frappe Desk /app<br/>(client scripts installed by the custom app)"]
+    subgraph Browser["Authorized agent browser"]
+        Portal["CRM portal /crm<br/>Vue 3 and frappe-ui; repo develop"]
+        Desk["Frappe Desk /app and Data Import"]
     end
-
-    subgraph Site["Frappe Cloud site (Frappe v16)"]
-        CRM["App: crm<br/>Frappe CRM fork<br/>CRM Lead, CRM Deal, views, Data Import page"]
-        subgraph CustomParts["App: real_estate_crm_customs (repo: crm-Real-State-Customs, branch main)"]
-            API["api.py<br/>whitelisted workflow API, Smart Match, guards"]
-            IW["interest_workflow.py<br/>Interest lifecycle, locks, closing, Lead rollup"]
-            Policy["requirement_policy.py / party_roles.py /<br/>unit_financials.py / workflow_context.py"]
-            DT["DocTypes<br/>Unit, Compound, Developer, Destination,<br/>Unit Type, Unit Category, Amenity,<br/>Lead Interest, Lead Action Execution, audit tables"]
-            Install["install.py + patches + fixtures<br/>(after_install / after_migrate)"]
-            Sched["Scheduler<br/>hourly lead age, daily delivery status"]
+    subgraph Site["Frappe v16 site"]
+        CRM["CRM app: Leads, views and imports"]
+        subgraph Custom["real_estate_crm_customs; backend main"]
+            API["api.py: scoped actions, Smart Match and final guards"]
+            IW["interest_workflow.py: Buyer lifecycle, locks, closing and rollup"]
+            OW["owner_workflow.py: intake, price follow-up, approval and verification"]
+            PREF["preference_policy.py and requirement_policy.py<br/>linked alternatives and shared scoring profile"]
+            READY["inventory_readiness.py and owner_evidence.py<br/>commercial readiness versus private packet; safe File association"]
+            RM["reverse_matching.py<br/>after-commit jobs, durable checkpoints and live permission checks"]
+            MONEY["unit_financials.py: rounded Net/Gross and maintenance"]
+            DT["DocTypes: masters, Interests, choices, actions, audits<br/>suggestions and matching state"]
+            INSTALL["Install, additive patches and fixtures<br/>metadata/views; no historical suggestion backfill"]
+            SCHED["Scheduler: five-minute repair<br/>hourly Lead age; daily delivery and Owner verification"]
         end
-        DB[("MariaDB")]
+        DB[("Database and private File records")]
     end
-
-    Portal -- "frappe.call / REST" --> API
-    Desk -- "frappe.call / form save" --> DT
+    Portal --> API
+    Portal --> OW
+    Portal --> RM
+    Desk --> DT
     API --> IW
-    API --> Policy
+    API --> OW
+    API --> PREF
+    API --> READY
+    RM --> PREF
+    RM --> READY
+    DT --> MONEY
+    DT --> READY
     IW --> DT
-    API --> DT
-    CRM -- "doc_events: CRM Lead validate" --> API
-    Install --> DT
-    Install --> CRM
-    Sched --> API
-    Sched --> DT
+    OW --> DT
     DT --> DB
     CRM --> DB
+    INSTALL --> DT
+    INSTALL --> CRM
+    DT -->|after commit| RM
+    SCHED --> RM
+    SCHED --> OW
