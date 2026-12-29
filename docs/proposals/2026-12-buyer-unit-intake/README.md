@@ -1,8 +1,14 @@
 # December Buyer requirements, Unit intake and matching
 
-The December working tree implements linked Buyer alternatives, optional initial prices, standalone Unit intake, commercial readiness and internal reverse suggestions. This contract describes backend `main` and portal `develop`, reviewed on 10 December 2026, and supersedes the earlier proposal in this directory. Actual test, site-migration and deployment results belong in [release validation](../../RELEASE_VALIDATION.md).
+The December working tree implements linked Buyer alternatives, optional initial prices, standalone Unit intake, commercial readiness and internal reverse suggestions. This contract describes backend `main` and portal `develop`, reviewed on 29 December 2026, and supersedes the earlier proposal in this directory. Actual test, site-migration and deployment results belong in [release validation](../../RELEASE_VALIDATION.md).
 
 Read the [technical guide](../../TECHNICAL_GUIDE.md) for the wider workflow and [Smart Match](../../SMART_MATCH.md) for forward and reverse matching. The editable [requirement model](requirement_model.mmd), [intake and matching flow](unit_matching.mmd) and [acceptance checklist](acceptance.md) describe the same contract. Neither repository adds a public website, catalogue, feed or publishing action.
+
+## 29 December: impact of the revision
+
+The review compared the requested changes to backend `134448f` and portal `cf31c63`. Buyer ordering, linked multi-select, optional initial pricing, Gross/Net calculations and automatic suggestions already existed. Reusing them keeps saved Buyer requests, amounts, matching thresholds and workflow transitions intact. The changes affect physical intake, what the Owner sees, and the evidence checklist. They do not create another listing lifecycle.
+
+Upgrade the backend before serving the new portal. The post-model patch `patches/v16_0/land_unit_intake.py` seeds only known land masters. New sites use the same exact-name defaults in `master_data.py`. Review custom Unit Types manually. Existing Units are not marked empty, repriced, reassigned or renumbered. A previously complete future packet may now lack Building Design; check it again before any future export. No manual SQL or new public site is required.
 
 ## Tags and trusted Owner intake
 
@@ -41,7 +47,17 @@ Only International **Real Estate** matches Units, and only International invento
 
 ## Physical Unit and standalone identity
 
-A Unit has one type and location. Unit Number stays outside the criteria block. Details include Floor, Number of Floors, BUA, land, garden, roof and terrace areas, Area Unit, Baths, Driver, Storage, Parking and Fast Selling. General Unit forms show workflow-controlled Availability; Owner intake omits it. Listing Purpose is hidden from agent forms, cards, columns, pickers, filters and affected saved views. Its stored value remains necessary for matching and Sold versus Rented closing.
+| Physical property column | Order on a wide screen |
+|---|---|
+| Core and location | Unit Category → Inventory Type → Unit Type → Destination → Developer → Compound → Finishing Status → Delivery Date → Unit Number (per contract) |
+| Dimensions | Floor → Floors → built-up area (BUA), Area Unit, land, garden, roof and terrace areas |
+| Specifications and status | No. of Beds → No. of Baths → Nanny → Driver → Storage → Parking → Availability Status |
+
+The general Unit form shows workflow-controlled Availability Status. Owner Add Property omits it, locks the Owner and Resale source, and keeps Pricing Method. Listing Purpose remains stored for sale/rent eligibility and closing, not shown as an agent choice. Fast Selling is a Unit tag. The Owner panel counts only tagged Units returned to the current user; it does not create an Owner flag.
+
+The Unit Type master answers three independent questions. `can_exist_outside_compound` permits a standalone address, `room_counts_applicable` controls room data, and `is_land` permits the agent to confirm empty land. Never infer these from a translated label, a missing Compound, or zero rooms. Destination remains required. Gas stations and schools can be standalone without receiving the land exemption.
+
+For standalone land, hide Developer and Compound on new intake. Keep a saved Compound link visible. Hide room details for non-room types. Land also omits floors, garden, roof, terrace, storage and parking. Only an explicit **Confirmed Empty Land** (`is_empty_land`) on a land type removes the need for BUA, finishing and layout. Enter a positive land area for commercial readiness. Resolve conflicting building or room values before confirming; do not clear historical data automatically. Unconfirmed land still needs finishing and a layout for the respective gates.
 
 New Owner Units derive stored purpose from Sell / Rent / Sell or Rent; non-Owner inventory uses the sale default. Later Owner intent changes do not overwrite existing Unit-specific purpose. Existing rental and dual-purpose history is preserved.
 
@@ -77,16 +93,23 @@ No sale inputs means blank sale projections and no sale-price presence. Only new
 
 | Decision | Required facts | Meaning |
 |---|---|---|
-| Save Unit | Valid identity, type, finishing, delivery date, applicable geography and role/ownership rules | Internal record; initial prices and packet files may be absent |
+| Save Unit | Valid identity, type, applicable finishing, delivery date, applicable geography and role/ownership rules | Internal record; initial prices and packet files may be absent |
 | Owner listing approval | Applicable prices, private ownership proof/ID, signed private agreement with valid dates, guided action | Internal Listed lifecycle and verification schedule |
 | Commercial readiness (`ready`, `missing`) | Saved, structurally complete, Available, usable transaction price and current Owner gate when owned | Internal matching/binding candidate, subject to access and request checks |
-| Private packet (`packet_ready`, `packet_missing`) | Commercial readiness plus layout, installment declaration/sheet and delivery-dependent photo | Internal dossier completeness only |
+| Private packet (`packet_ready`, `packet_missing`) | Commercial readiness plus applicable layout, installment declaration/sheet and delivery-dependent photo or design | Internal dossier completeness only |
 
-Commercial structure includes Unit Number/SKU, active category-consistent type, Destination, origin, finishing, delivery date, Area Unit and positive BUA or land area. Applicable room counts must be confirmed. International stock needs verified Destination country. Resale needs an Owner. Owned stock must be Listed or in valid Verification Due grace and pass current evidence/agreement checks. The legacy blank-lifecycle helper is not commercial clearance. Primary and historical inventory also pass this gate; neither has a blanket exemption.
+Commercial structure includes Unit Number/SKU, active category-consistent type, Destination, origin, applicable finishing, delivery date, Area Unit and positive BUA or land area. Applicable room counts must be confirmed. International stock needs verified Destination country. Resale needs an Owner. Owned stock must be Listed or in valid Verification Due grace and pass current evidence/agreement checks. The legacy blank-lifecycle helper is not commercial clearance. Primary and historical inventory also pass this gate; neither has a blanket exemption.
 
 Buy readiness needs positive Total Selling Price with `sale_price_set`. Rent needs compatible Resale purpose and positive monthly or daily rent. A monthly rent comparison cannot use a daily figure. With no deal parameter, readiness checks every side of stored purpose. Missing marketing files and Unknown installments never block internal commercial readiness.
 
-Packet fields are `unit_layout`, `payment_sheet`, `unit_photo` and `installments_status` (Unknown / None / Outstanding). A Unit-specific floor plan is always required. Outstanding installments or positive Remaining require a payment sheet and consistent Outstanding declaration. Unknown is not settled. Delivery today or earlier in the site date requires a photo, checked live without a form save. A Compound master plan is not Unit evidence.
+| Condition at the time of the check | Required private evidence |
+|---|---|
+| Every Unit except confirmed empty land | Unit-specific Layout (`unit_layout`), not a Compound plan |
+| Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) and a consistent Outstanding declaration |
+| Delivery today or earlier, using the site date | Unit Pictures (`unit_photo`) |
+| Delivery in the future | Building Design (`building_design`, PDF or supported image) |
+
+These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. On delivery day the required media changes to Unit Pictures without a save. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
 
 Files must be distinct private `/private/files/` File records attached to this exact Unit and evidence field, with valid content/type. Authorized current-user staged uploads are claimed transactionally. Cross-Unit files, duplicate URLs, broken content, public/remote URLs and legal-file aliases fail. Owner proof/ID/agreement have separate private Unit/evidence-area associations. Packet files stay private. Readiness returns reason codes, not private URLs or Owner details. No Guest endpoint, public derivative, feed, publication state or publish action is added.
 

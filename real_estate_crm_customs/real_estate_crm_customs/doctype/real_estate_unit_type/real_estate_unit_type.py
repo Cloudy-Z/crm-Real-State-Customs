@@ -6,6 +6,8 @@ from frappe.model.document import Document
 
 
 class RealEstateUnitType(Document):
+    """Managers configure applicability; validation never infers empty Units."""
+
     def validate(self):
         self.unit_type_name = " ".join(str(self.unit_type_name or "").split())
         abbreviation = re.sub(r"[^A-Za-z0-9]", "", str(self.abbreviation or "")).upper()

@@ -33,7 +33,7 @@ MATCH_FIELDS = (
     "unit_number", "inventory_type", "listing_purpose", "status", "owner_lead",
     "closing_interest", "sold_interest", "listing_status", "next_verification_due",
     "last_verified_on", "listing_agreement_type", "listing_agreement_signed_on",
-    "listing_agreement_expires_on", "listing_agreement_file", "physical_unit_type",
+    "listing_agreement_expires_on", "listing_agreement_file", "physical_unit_type", "is_empty_land",
     "unit_type", "unit_category", "destination", "developer", "project", "master_compound",
     "finishing_type", "delivery_date", "bedrooms", "room_counts_confirmed", "has_nanny_room",
     "sale_price_set", "total_selling_price", "total_gross", "price", "rental_monthly_rate",
@@ -66,6 +66,11 @@ def _state_name(unit):
 
 def _fingerprint(unit):
     values = {key: unit.get(key) for key in MATCH_FIELDS}
+    # Keep existing signatures stable until an agent confirms or clears empty land.
+    if values.get("is_empty_land") in (1, "1", True):
+        values["is_empty_land"] = 1
+    else:
+        values.pop("is_empty_land", None)
     values["owner_documents"] = sorted(
         ((row.get("document_type"), row.get("document_status"), row.get("file"))
          for row in (unit.get("owner_documents") or [])), key=str

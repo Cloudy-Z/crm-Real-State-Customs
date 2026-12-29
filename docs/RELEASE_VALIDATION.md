@@ -2,6 +2,23 @@
 
 The December changes passed a clean install and two consecutive migrations on a disposable Frappe **16.65.0** site. They have not been deployed to the live Frappe Cloud site. The release adds internal inventory and matching only. No public website, publishing endpoint, automatic offer or customer message was added.
 
+## What was verified on 29 December 2026
+
+This revision changes Unit and Add Property intake, not the Buyer criteria sequence. It implements the [impact review and document rules](proposals/2026-12-buyer-unit-intake/README.md) on top of backend `134448f` and portal `cf31c63`. The checks below used disposable sites, not production records.
+
+| Check | Result |
+|---|---|
+| Backend | 261 tests passed, including the exported Desk scripts, land policy, migration, evidence scope and matching signature. Python compilation and strict `orjson` parsing of 23 app DocType definitions passed. |
+| Portal | 207 tests passed across 17 files. Mounted Vue tests cover property columns, mobile stacking classes, type changes, private uploads, Owner locks, Fast Selling and read-only forms. ESLint passed on changed sources and tests. Production build passed (2,664 modules and generated CRM entry). Workbox still reported its existing brace-expansion glob warning and one precache entry; offline behavior is not certified. |
+| Frappe 16.65.0 | Installed CRM and the custom app on an empty site and migrated twice. Existing December sites also migrated. A manager override of the land flag survived a subsequent migration. The schema audit checked 24 DocTypes including CRM Lead, with no missing Link or layout references. |
+| New real-site checks | The same 19 checks passed on fresh and upgraded installations. They covered the actual Quick Entry and Data Fields output, standalone masters, saved empty land, ordinary land, rejected false declarations, Owner intake and price follow-up. Private PDF and PNG Files were bound to the Unit and field. Advancing the site-date function without saving switched the missing reason from design to photo. Outstanding installments required a sheet. |
+| Repeated workflow checks | 7 Unit ORM checks, 17 guided Owner checks and 40 forward/reverse matching and permission checks passed again. Fixtures were disposable and rolled back. |
+| Documentation | All four changed Mermaid files rendered. The editable [decision flow](proposals/2026-12-buyer-unit-intake/unit_matching.mmd) keeps commercial matching separate from the private document check. |
+
+**A defect caught only on the real site:** Frappe v16 used the first Select option when no finishing was provided. This recorded Core & Shell on a confirmed empty parcel and masked missing answers elsewhere. The app now supplies an empty first option. The same insert test confirms blank finishing on empty land and a validation failure on new unconfirmed land. No stored finishing was rewritten.
+
+Staging still needs a browser check with your roles, local translations, storage provider, saved views and actual mobile screens. Check custom land masters and re-evaluate future-delivery packets for Building Design. Do not assume old parcels are empty. A packet can change on delivery day, so a future website integration should request live readiness rather than cache an earlier approval. No live Cloud release or publishing endpoint is part of this change.
+
 ## What was verified on 10 December 2026
 
 | Check | Result | What the check establishes |
@@ -18,7 +35,7 @@ The December changes passed a clean install and two consecutive migrations on a 
 
 The production build reports an existing Workbox/`brace-expansion` warning and only one precache entry. The online portal builds; offline/PWA caching was not certified. The disposable site did not reproduce production worker concurrency, storage-provider behavior or a full upgrade against a copy of your live data.
 
-## Why the real-site tests mattered
+## Why the 10 December real-site tests mattered
 
 - On a clean v16 install, `Email Template.reference_doctype` already exists in core. The CRM installer used to create it whenever `enabled` was missing, causing a duplicate-field failure. [`crm/install.py`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/crm/install.py) now checks both fields individually. No core field or site data is deleted.
 - Creating a Unit refreshed counters and saved a second copy of the same Owner Lead before the guided action finished. Frappe then rejected the outer save as stale. The [Owner service](../real_estate_crm_customs/owner_workflow.py) now refreshes counters without rolling up the Lead until the action completes. Both the standalone intake button and a planned Add Property action use the same transaction.

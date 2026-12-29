@@ -242,6 +242,17 @@ class ReverseMatchingBehaviorTests(unittest.TestCase):
         self.h.drain()
         self.assertEqual(len(self.f.tables[self.m.SUGGESTION]), 1)
 
+    def test_only_explicit_empty_land_changes_the_existing_signature(self):
+        unit = self.h.unit()
+        legacy = self.m._fingerprint(unit)
+        unit.is_empty_land = "0"
+        unit.building_design = "/private/files/design.pdf"
+        self.assertEqual(self.m._fingerprint(unit), legacy)
+        unit.is_empty_land = 1
+        self.assertNotEqual(self.m._fingerprint(unit), legacy)
+        unit.is_empty_land = 0
+        self.assertEqual(self.m._fingerprint(unit), legacy)
+
     def test_later_migration_does_not_activate_historical_fingerprint_changes(self):
         unit = self.h.unit(creation="2026-01-01", modified="2026-01-01")
         self.h.request()

@@ -7,21 +7,15 @@
   "engine": "InnoDB",
   "field_order": [
     "general_information_section",
-    "unit_number",
-    "fast_selling",
     "unit_category",
     "inventory_type",
     "physical_unit_type",
     "destination",
     "developer",
     "project",
-    "master_compound",
     "finishing_type",
     "delivery_date",
-    "bedrooms",
-    "has_nanny_room",
-    "unit_type",
-    "listing_purpose",
+    "unit_number",
     "column_break_general",
     "floor",
     "number_of_floors",
@@ -31,18 +25,24 @@
     "garden_area",
     "roof_area",
     "terrace_area",
+    "column_break_specs",
+    "bedrooms",
     "bathrooms",
-    "room_counts_confirmed",
-    "rooms_section",
+    "has_nanny_room",
     "has_driver_room",
     "has_storage_room",
     "has_parking",
-    "finishing_delivery_section",
-    "delivery_status",
     "status",
+    "ownership_section",
+    "is_empty_land",
+    "fast_selling",
+    "room_counts_confirmed",
+    "master_compound",
+    "delivery_status",
+    "unit_type",
+    "listing_purpose",
     "closing_interest",
     "sold_interest",
-    "ownership_section",
     "owner_lead",
     "legacy_property_code",
     "property_location_note",
@@ -102,6 +102,7 @@
     "inventory_evidence_section",
     "installments_status",
     "unit_layout",
+    "building_design",
     "payment_sheet",
     "unit_photo",
     "buyer_interest_section",
@@ -122,7 +123,7 @@
       "fieldtype": "Data",
       "in_list_view": 1,
       "in_standard_filter": 1,
-      "label": "Unit Number",
+      "label": "Unit Number (per contract)",
       "reqd": 1
     },
     {
@@ -203,7 +204,10 @@
       "in_list_view": 1,
       "in_standard_filter": 1,
       "label": "Finishing Status",
-      "options": "Core & Shell\nSemi-Finished\nFully Finished\nUltra Super Lux"
+      "options": "\nCore & Shell\nSemi-Finished\nFully Finished\nUltra Super Lux",
+      "depends_on": "eval:!doc.is_empty_land",
+      "read_only_depends_on": "eval:!!doc.is_empty_land",
+      "mandatory_depends_on": "eval:doc.__islocal && !doc.is_empty_land"
     },
     {
       "fieldname": "delivery_date",
@@ -294,6 +298,10 @@
       "label": "Terrace Area"
     },
     {
+      "fieldname": "column_break_specs",
+      "fieldtype": "Column Break"
+    },
+    {
       "fieldname": "bathrooms",
       "fieldtype": "Int",
       "in_list_view": 1,
@@ -306,11 +314,6 @@
       "label": "Room Counts Confirmed",
       "default": "0",
       "description": "Confirm the supplied bed and bath counts, including an explicit zero. Not needed when room counts are inapplicable for the Unit Type."
-    },
-    {
-      "fieldname": "rooms_section",
-      "fieldtype": "Section Break",
-      "label": "Rooms and Parking"
     },
     {
       "default": "0",
@@ -329,11 +332,6 @@
       "fieldname": "has_parking",
       "fieldtype": "Check",
       "label": "Parking Available"
-    },
-    {
-      "fieldname": "finishing_delivery_section",
-      "fieldtype": "Section Break",
-      "label": "Finishing and Delivery"
     },
     {
       "fieldname": "delivery_status",
@@ -371,7 +369,14 @@
     {
       "fieldname": "ownership_section",
       "fieldtype": "Section Break",
-      "label": "Ownership and Reference"
+      "label": "Metadata, Ownership and Reference"
+    },
+    {
+      "fieldname": "is_empty_land",
+      "fieldtype": "Check",
+      "label": "Confirmed Empty Land",
+      "default": "0",
+      "description": "Set explicitly only after confirming this land Unit has no building or rooms. Selecting a land Unit Type does not confirm empty land."
     },
     {
       "fieldname": "owner_lead",
@@ -754,6 +759,12 @@
       "description": "Private, Unit-specific layout; a Compound master plan does not qualify."
     },
     {
+      "fieldname": "building_design",
+      "fieldtype": "Attach",
+      "label": "Building Design",
+      "description": "Private, Unit-specific building design; required in the internal packet when the Unit is not delivered yet."
+    },
+    {
       "fieldname": "payment_sheet",
       "fieldtype": "Attach",
       "label": "Payment Sheet",
@@ -805,7 +816,7 @@
     }
   ],
   "links": [],
-  "modified": "2026-12-10 14:10:00.000000",
+  "modified": "2026-12-29 18:40:00.000000",
   "modified_by": "Administrator",
   "module": "Real Estate CRM Customs",
   "name": "Real Estate Unit",

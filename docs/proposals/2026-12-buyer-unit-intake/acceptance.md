@@ -4,7 +4,7 @@ Run these cases against the [current December contract](README.md), on a fresh v
 
 ## Buyer criteria and guided actions
 
-- [ ] Investor is Buyer-only; Fast Selling is Unit-only. Neither changes role, status, priority or score. No Seller role or Owner Fast Selling input appears.
+- [ ] Investor is Buyer-only; Fast Selling is Unit-only. Neither changes role, status, priority or score. No Seller role or Owner Fast Selling input appears. Check the Owner count with one flagged Unit and one unflagged Unit, then remove read access to the flagged Unit.
 - [ ] Enter criteria before Next Action. Picker, chip removal, suggestions and upload buttons never submit the parent form. Final submit remains atomic; retries create no duplicate Interests/Events.
 - [ ] Verify Category Buy/Rent, then Unit Category, Inventory Type, Unit Type, Destination, Developer, Compound, Finishing Status, Delivery Date, No. of Beds and Nanny. No duplicate Brokerage section or competing Lead Data criteria. Save an unmet request and read historical Brokerage/Outsource rows.
 - [ ] Rent maps to Resale/monthly budget, not purchase budgets. Both excludes International. Unknown financing and different currencies earn no affordability credit.
@@ -18,6 +18,9 @@ Run these cases against the [current December contract](README.md), on a fresh v
 - [ ] Compound/Phase Units use canonical geography. Missing required Compound, conflicting parents, inactive type and Buyer-as-Owner fail through portal, Desk, API and import.
 - [ ] Eligible standalone types save with Destination and no Developer/Compound. Verify configured land, gas station and school identities. Removing Compound clears stale projections and requires explicit standalone geography; no dummy master is made.
 - [ ] Concurrent creates/imports get distinct SKUs. Standalone uses STND. Duplicate Unit Number in project or standalone Destination fails, while another scope can reuse it. Issued SKUs cannot be edited or renamed after criteria changes.
+- [ ] Compare Unit Data Fields, Quick Entry, Desk and Add Property to the [three columns](README.md#physical-unit-and-standalone-identity). Contract number ends the first column. On narrow screens check that no fields are lost.
+- [ ] Switch quickly from Apartment to Residential Land and back. Ignore late lookups and hidden draft values. Keep existing linked land and stored SKUs intact. Non-room types must not demand bed or bath confirmation.
+- [ ] Save explicitly confirmed land without finishing. Reject attempts to confirm a school or a Unit with building details. Unconfirmed land still needs finishing. Confirm a positive land area before using the Unit in matching.
 - [ ] Verify Floor versus Number of Floors, five areas/Area Unit, Baths, Driver, Storage, Parking, Fast Selling and room applicability/confirmation. Unknown counts can save but applicable unconfirmed counts prevent commercial readiness.
 - [ ] Owner intake locks current Owner/Resale source and omits Availability; crafted Owner/source/status fails. General form shows workflow-controlled Availability. Desk/API/bulk edit/import cannot change or clear an assigned Owner; first assignment remains validated.
 - [ ] Listing Purpose is absent from forms, quick entry, lists, cards, picker/filter menus and affected saved views. Stored rental/dual-purpose values, offers and closing outcomes survive. Later Owner intent changes do not rewrite existing Units.
@@ -38,8 +41,9 @@ Run these cases against the [current December contract](README.md), on a fresh v
 
 - [ ] Owner Listed requires applicable prices, private proof/ID and signed private agreement. Missing packet media alone does not block internal listing/readiness. Save and Owner approval alone are not commercial clearance.
 - [ ] Readiness requires Available, complete structure/type/geography, positive area/transaction price, confirmed applicable rooms and live Owner gate. Primary/historical Units also pass it. Blank Owner lifecycle, expired agreement/evidence and overdue verification fail new matching/binding.
-- [ ] Check ready/missing separately from packet_ready/packet_missing. Unknown installments and missing layout/sheet/photo may leave an otherwise complete Unit commercially ready and forward/reverse-matchable.
-- [ ] Packet always needs a Unit layout. Outstanding installments or positive Remaining need a sheet/consistent Outstanding declaration. Unknown is not settled. Delivery today or earlier needs photo; test date change without save.
+- [ ] Check ready/missing separately from packet_ready/packet_missing. Unknown installments and missing layout/sheet/photo/design may leave an otherwise complete Unit commercially ready and forward/reverse-matchable.
+- [ ] Remove Layout from a standard Unit, unconfirmed land and confirmed empty land. Only the last qualifies without it. A school or station cannot bypass the rule. Check Unknown, None and Outstanding, including positive Remaining without a sheet.
+- [ ] Future delivery needs a private Building Design, including on empty land. Cross the delivery date without saving: a design alone must no longer suffice, and a real Unit photo must qualify. Missing dates must not guess a media type. Check private field binding, wrong-Unit and legal-file reuse.
 - [ ] Accept only distinct private Unit/field-specific Files with valid content/type. Reject corrupt/mislabeled content, duplicate URL rows, another Unit/field, public/remote URLs, legal aliases and generic Compound plans. Current-user staged uploads are claimed once under lock, including concurrent attempts.
 - [ ] Legal proof/ID/agreement remain private and correctly Unit-bound. Readiness returns reasons only. No Guest endpoint, public website/feed, derivatives, publish state/action or raw private URL is introduced.
 

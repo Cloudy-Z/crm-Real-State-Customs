@@ -23,6 +23,15 @@ flowchart TD
     J --> K["Final atomic submit: lock and recheck access, criteria, readiness and availability"]
     K --> L["Fulfill request and create Matched replacement Interests"]
     R["Five-minute durable repair; untouched history only baselined"] --> E
-    D --> PK["Optional private packet: layout, installment declaration/sheet, RTM photo"]
-    PK --> PN["Separate packet_ready result; absence never blocks commercial readiness"]
-    PN --> NO["No public site, feed, publishing state or publish action"]
+    D --> PK{"Validated land type and explicit empty confirmation?"}
+    PK -->|No| PL["Require private Unit Layout"]
+    PK -->|Yes| PW["Waive Layout only"]
+    PL --> PS["Confirm installments; require Payment Sheet for outstanding balance"]
+    PW --> PS
+    PS --> PD{"Delivery date vs live site date"}
+    PD -->|Future| PF["Require Building Design"]
+    PD -->|Today or past| PT["Require Unit Pictures"]
+    PD -->|Invalid or absent| PI["Block readiness until date is valid"]
+    PF --> PN["packet_ready requires commercial readiness plus all applicable documents"]
+    PT --> PN
+    PN --> NO["Private checklist only. No publication or automatic offer"]

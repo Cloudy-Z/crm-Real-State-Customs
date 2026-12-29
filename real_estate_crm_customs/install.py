@@ -29,9 +29,27 @@ def _fixture_custom_field_definitions(*doctypes):
     return grouped
 
 
-UNIT_CRITERIA_FIELDS = ['unit_category', 'inventory_type', 'physical_unit_type', 'destination', 'developer', 'project', 'finishing_type', 'delivery_date', 'bedrooms', 'has_nanny_room']
+# The December 29 physical-property block is shared by all intake surfaces.
+UNIT_CRITERIA_FIELDS = ['unit_category', 'inventory_type', 'physical_unit_type', 'destination', 'developer', 'project', 'finishing_type', 'delivery_date', 'unit_number']
 
-UNIT_EXTRA_FIELDS = ['floor', 'number_of_floors', 'bua', 'area_uom', 'land_area', 'garden_area', 'roof_area', 'terrace_area', 'bathrooms', 'has_driver_room', 'has_storage_room', 'has_parking', 'status']
+UNIT_DIMENSION_FIELDS = ['floor', 'number_of_floors', 'bua', 'area_uom', 'land_area', 'garden_area', 'roof_area', 'terrace_area']
+
+UNIT_SPEC_FIELDS = ['bedrooms', 'bathrooms', 'has_nanny_room', 'has_driver_room', 'has_storage_room', 'has_parking', 'status']
+
+UNIT_EXTRA_FIELDS = ['fast_selling', 'room_counts_confirmed', 'installments_status', 'is_empty_land']
+
+
+def unit_property_layout_section(name, owner_intake=False):
+    """Keep core/location, dimensions and specs in exactly three columns."""
+    return {
+        'label': 'Property Details', 'name': name, 'opened': True,
+        'columns': [
+            {'name': f'{name}_core', 'fields': list(UNIT_CRITERIA_FIELDS)},
+            {'name': f'{name}_dimensions', 'fields': list(UNIT_DIMENSION_FIELDS)},
+            {'name': f'{name}_specs', 'fields': [field for field in UNIT_SPEC_FIELDS if not (owner_intake and field == 'status')]},
+        ],
+    }
+
 
 UNIT_FINANCE_FIELDS = ['over_type', 'over_price', 'paid', 'remaining', 'total_at_contract', 'down_payment', 'total_selling_price', 'maintenance_included', 'paid_maintenance', 'remaining_maintenance', 'total_maintenance', 'rental_monthly_rate', 'rental_daily_rate']
 
@@ -90,65 +108,21 @@ DEFAULT_CRM_LEAD_SIDE_PANEL_LAYOUT = [
 ]
 
 # Owner intake is a distinct transform, not a new upstream CRM Fields Layout.type.
-OWNER_UNIT_INTAKE_LAYOUT = [{'label': 'Owner and Unit Identity',
-  'name': 'owner_unit_identity_section',
-  'opened': True,
-  'columns': [{'name': 'column_owner_unit_identity_section', 'fields': ['owner_lead', 'unit_number']}]},
- {'label': 'Property Criteria',
-  'name': 'owner_unit_criteria_section',
-  'opened': True,
-  'columns': [{'name': 'column_owner_unit_criteria_section',
-               'fields': ['unit_category',
-                          'inventory_type',
-                          'physical_unit_type',
-                          'destination',
-                          'developer',
-                          'project',
-                          'finishing_type',
-                          'delivery_date',
-                          'bedrooms',
-                          'has_nanny_room']}]},
- {'label': 'Unit Details',
-  'name': 'owner_unit_details_section',
-  'opened': True,
-  'columns': [{'name': 'column_owner_unit_details_section',
-               'fields': ['floor',
-                          'number_of_floors',
-                          'bua',
-                          'area_uom',
-                          'land_area',
-                          'garden_area',
-                          'roof_area',
-                          'terrace_area',
-                          'bathrooms',
-                          'has_driver_room',
-                          'has_storage_room',
-                          'has_parking',
-                          'fast_selling',
-                          'room_counts_confirmed',
-                          'installments_status']}]},
- {'label': 'Owner Pricing',
-  'name': 'owner_unit_pricing_section',
-  'opened': True,
-  'columns': [{'name': 'column_owner_unit_pricing_section', 'fields': ['pricing_method']}]},
- {'label': 'Financial Information',
-  'name': 'owner_unit_financial_section',
-  'opened': True,
-  'columns': [{'name': 'column_owner_unit_financial_section',
-               'fields': ['over_type',
-                          'over_price',
-                          'paid',
-                          'remaining',
-                          'total_at_contract',
-                          'down_payment',
-                          'total_selling_price',
-                          'maintenance_included',
-                          'paid_maintenance',
-                          'remaining_maintenance',
-                          'total_maintenance',
-                          'rental_monthly_rate',
-                          'rental_daily_rate']}]}]
+OWNER_UNIT_INTAKE_LAYOUT = [
+    {'label': 'Owner', 'name': 'owner_unit_identity_section', 'opened': True,
+     'columns': [{'name': 'column_owner_unit_identity_section', 'fields': ['owner_lead']}]},
+    unit_property_layout_section('owner_unit_property_section', owner_intake=True),
+    {'label': 'Additional Flags', 'name': 'owner_unit_flags_section', 'opened': True,
+     'columns': [{'name': 'column_owner_unit_flags_section', 'fields': list(UNIT_EXTRA_FIELDS)}]},
+    {'label': 'Owner Pricing', 'name': 'owner_unit_pricing_section', 'opened': True,
+     'columns': [{'name': 'column_owner_unit_pricing_section', 'fields': ['pricing_method']}]},
+    {'label': 'Financial Information', 'name': 'owner_unit_financial_section', 'opened': True,
+     'columns': [{'name': 'column_owner_unit_financial_section', 'fields': list(UNIT_FINANCE_FIELDS)}]},
+]
 
+
+# Keep installed portal defaults literal-compatible for schema auditing. Tests
+# check their three property columns against the shared Owner intake contract.
 REAL_ESTATE_FIELD_LAYOUTS = {
     "Property Developer-Quick Entry": {
         "doctype": "Property Developer",
@@ -249,14 +223,12 @@ REAL_ESTATE_FIELD_LAYOUTS = {
     "Real Estate Unit-Quick Entry": {'doctype': 'Real Estate Unit',
      'type': 'Quick Entry',
      'layout': [{'label': 'Unit Identity',
-                 'name': 'unit_identity_section',
+                 'name': 'unit_identity_section', 'opened': True,
+                 'columns': [{'name': 'column_unit_identity_section', 'fields': ['owner_lead']}]},
+                {'label': 'Property Details',
+                 'name': 'unit_property_section',
                  'opened': True,
-                 'columns': [{'name': 'column_unit_identity_section',
-                              'fields': ['unit_number', 'owner_lead']}]},
-                {'label': 'Property Criteria',
-                 'name': 'unit_criteria_section',
-                 'opened': True,
-                 'columns': [{'name': 'column_unit_criteria_section',
+                 'columns': [{'name': 'unit_property_section_core',
                               'fields': ['unit_category',
                                          'inventory_type',
                                          'physical_unit_type',
@@ -265,12 +237,8 @@ REAL_ESTATE_FIELD_LAYOUTS = {
                                          'project',
                                          'finishing_type',
                                          'delivery_date',
-                                         'bedrooms',
-                                         'has_nanny_room']}]},
-                {'label': 'Unit Details',
-                 'name': 'unit_details_section',
-                 'opened': True,
-                 'columns': [{'name': 'column_unit_details_section',
+                                         'unit_number']},
+                             {'name': 'unit_property_section_dimensions',
                               'fields': ['floor',
                                          'number_of_floors',
                                          'bua',
@@ -278,15 +246,17 @@ REAL_ESTATE_FIELD_LAYOUTS = {
                                          'land_area',
                                          'garden_area',
                                          'roof_area',
-                                         'terrace_area',
+                                         'terrace_area']},
+                             {'name': 'unit_property_section_specs',
+                              'fields': ['bedrooms',
                                          'bathrooms',
+                                         'has_nanny_room',
                                          'has_driver_room',
                                          'has_storage_room',
                                          'has_parking',
-                                         'status',
-                                         'fast_selling',
-                                         'room_counts_confirmed',
-                                         'installments_status']}]},
+                                         'status']}]},
+                {'label': 'Additional Flags', 'name': 'unit_flags_section', 'opened': True,
+                 'columns': [{'name': 'column_unit_flags_section', 'fields': ['fast_selling', 'room_counts_confirmed', 'installments_status', 'is_empty_land']}]},
                 {'label': 'Financial Information',
                  'name': 'unit_financial_section',
                  'opened': True,
@@ -334,14 +304,12 @@ REAL_ESTATE_FIELD_LAYOUTS = {
     "Real Estate Unit-Data Fields": {'doctype': 'Real Estate Unit',
      'type': 'Data Fields',
      'layout': [{'label': 'Unit Identity',
-                 'name': 'unit_identity_data_section',
+                 'name': 'unit_identity_data_section', 'opened': True,
+                 'columns': [{'name': 'column_unit_identity_data_section', 'fields': ['sku', 'owner_lead']}]},
+                {'label': 'Property Details',
+                 'name': 'unit_property_data_section',
                  'opened': True,
-                 'columns': [{'name': 'column_unit_identity_data_section',
-                              'fields': ['unit_number', 'sku', 'owner_lead']}]},
-                {'label': 'Property Criteria',
-                 'name': 'unit_criteria_data_section',
-                 'opened': True,
-                 'columns': [{'name': 'column_unit_criteria_data_section',
+                 'columns': [{'name': 'unit_property_data_section_core',
                               'fields': ['unit_category',
                                          'inventory_type',
                                          'physical_unit_type',
@@ -350,12 +318,8 @@ REAL_ESTATE_FIELD_LAYOUTS = {
                                          'project',
                                          'finishing_type',
                                          'delivery_date',
-                                         'bedrooms',
-                                         'has_nanny_room']}]},
-                {'label': 'Unit Details',
-                 'name': 'unit_details_data_section',
-                 'opened': True,
-                 'columns': [{'name': 'column_unit_details_data_section',
+                                         'unit_number']},
+                             {'name': 'unit_property_data_section_dimensions',
                               'fields': ['floor',
                                          'number_of_floors',
                                          'bua',
@@ -363,17 +327,19 @@ REAL_ESTATE_FIELD_LAYOUTS = {
                                          'land_area',
                                          'garden_area',
                                          'roof_area',
-                                         'terrace_area',
+                                         'terrace_area']},
+                             {'name': 'unit_property_data_section_specs',
+                              'fields': ['bedrooms',
                                          'bathrooms',
+                                         'has_nanny_room',
                                          'has_driver_room',
                                          'has_storage_room',
                                          'has_parking',
-                                         'status',
-                                         'fast_selling',
-                                         'delivery_status',
-                                         'master_compound',
-                                         'room_counts_confirmed',
-                                         'installments_status']}]},
+                                         'status']}]},
+                {'label': 'Additional Flags', 'name': 'unit_flags_data_section', 'opened': True,
+                 'columns': [{'name': 'column_unit_flags_data_section', 'fields': ['fast_selling', 'room_counts_confirmed', 'installments_status', 'is_empty_land']}]},
+                {'label': 'Location and Delivery Summary', 'name': 'unit_summary_data_section', 'opened': True,
+                 'columns': [{'name': 'column_unit_summary_data_section', 'fields': ['delivery_status', 'master_compound']}]},
                 {'label': 'Financial Information',
                  'name': 'unit_financial_data_section',
                  'opened': True,
@@ -395,7 +361,7 @@ REAL_ESTATE_FIELD_LAYOUTS = {
                  'name': 'unit_evidence_data_section',
                  'opened': True,
                  'columns': [{'name': 'column_unit_evidence_data_section',
-                              'fields': ['unit_layout', 'payment_sheet', 'unit_photo']}]},
+                              'fields': ['unit_layout', 'payment_sheet', 'unit_photo', 'building_design']}]},
                 {'label': 'Owner Listing Workflow',
                  'name': 'unit_owner_listing_data_section',
                  'opened': True,
@@ -472,7 +438,7 @@ REAL_ESTATE_FIELD_LAYOUTS = {
                 "columns": [
                     {
                         "name": "column_unit_type_a",
-                        "fields": ["unit_type_name", "unit_category", "abbreviation", "is_active", "can_exist_outside_compound", "room_counts_applicable"],
+                        "fields": ["unit_type_name", "unit_category", "abbreviation", "is_active", "can_exist_outside_compound", "room_counts_applicable", "is_land"],
                     }
                 ],
             }
@@ -489,7 +455,7 @@ REAL_ESTATE_FIELD_LAYOUTS = {
                 "columns": [
                     {
                         "name": "column_unit_type_data",
-                        "fields": ["unit_type_name", "unit_category", "abbreviation", "is_active", "can_exist_outside_compound", "room_counts_applicable"],
+                        "fields": ["unit_type_name", "unit_category", "abbreviation", "is_active", "can_exist_outside_compound", "room_counts_applicable", "is_land"],
                     }
                 ],
             }
@@ -677,7 +643,7 @@ REAL_ESTATE_QUICK_FILTERS = {
     "Property Developer": ["developer_name", "founded_year", "company_registration"],
     "Real Estate Project": ["project_name", "record_type", "parent_compound", "destination", "developer", "status"],
     "Real Estate Destination": ["destination_name", "destination_code", "country", "is_active"],
-    "Real Estate Unit Type": ["unit_type_name", "unit_category", "abbreviation", "is_active", "can_exist_outside_compound", "room_counts_applicable"],
+    "Real Estate Unit Type": ["unit_type_name", "unit_category", "abbreviation", "is_active", "can_exist_outside_compound", "room_counts_applicable", "is_land"],
     "Real Estate Unit Category": ["category_name", "is_active"],
     "Real Estate Amenity": ["amenity_name"],
 }
@@ -985,20 +951,73 @@ UNIT_DEPENDENT_SELECTORS_SCRIPT = r"""
 // Desk Unit and guided Owner intake; the server remains the final authority.
 function bindUnitSelectors(form, ownerIntake = false) {
     const token = Symbol();
+    const boundDoc = form.doc;
     form._unitSelectorsToken = token;
-    const isCurrent = () => form._unitSelectorsToken === token;
+    const isCurrent = () => form._unitSelectorsToken === token && (!boundDoc || form.doc === boundDoc);
     const values = () => form.doc || form.get_values(true) || {};
-    const property = (field, key, value) => form.set_df_property(field, key, value);
-    const control = (field) => form.fields_dict[field];
+    const control = (field) => (form.fields_dict || {})[field];
+    const property = (field, key, value) => { if (control(field)) form.set_df_property(field, key, value); };
+    const originalRequired = Object.fromEntries(['bua', 'finishing_type'].map((field) => [field, !!(control(field) && control(field).df.reqd)]));
+    const roomFields = ['bedrooms', 'bathrooms', 'has_nanny_room', 'has_driver_room', 'room_counts_confirmed'];
+    const landFields = ['floor', 'number_of_floors', 'has_storage_room', 'has_parking', 'garden_area', 'terrace_area', 'roof_area'];
     let placesVersion = 0;
     let destinationVersion = 0;
+    let projectVersion = 0;
+    let categoryVersion = 0;
     let typeVersion = 0;
     let changingProject = false;
+    let syncingCategory = false;
     let previousProject = values().project;
+    let previousType = values().physical_unit_type;
     let developers = [];
+    let policy = null;
+    const pending = new Set();
+    function tracked(handler) {
+        return (...args) => {
+            const promise = Promise.resolve().then(() => isCurrent() && handler(...args));
+            pending.add(promise);
+            promise.then(() => pending.delete(promise), () => pending.delete(promise));
+            return promise;
+        };
+    }
+    function hiddenFields(doc = values()) {
+        const hidden = new Set();
+        if (!policy || policy.name !== doc.physical_unit_type) return hidden;
+        if (!policy.rooms || policy.land) roomFields.forEach((field) => hidden.add(field));
+        if (policy.land) landFields.forEach((field) => hidden.add(field));
+        if (!policy.land) hidden.add('is_empty_land');
+        if (policy.land && policy.standalone && !doc.project) {
+            hidden.add('project'); hidden.add('developer');
+        }
+        if (policy.land && Number(doc.is_empty_land) === 1) {
+            hidden.add('bua'); hidden.add('finishing_type');
+        }
+        return hidden;
+    }
+    function applyPolicy() {
+        if (!isCurrent()) return;
+        const doc = values();
+        const known = policy && policy.name === doc.physical_unit_type;
+        const hidden = hiddenFields(doc);
+        [...roomFields, ...landFields, 'is_empty_land', 'project', 'developer', 'bua', 'finishing_type'].forEach((field) => {
+            property(field, 'hidden', field === 'is_empty_land' ? !known || !policy.land : hidden.has(field));
+        });
+        property('project', 'reqd', !!doc.physical_unit_type && (!known || !policy.standalone));
+        property('developer', 'reqd', false);
+        property('destination', 'reqd', true);
+        // Counts are optional on save. Explicit empty land is the only finishing
+        // exemption; never infer it from a type name, area or absent evidence.
+        roomFields.forEach((field) => property(field, 'reqd', false));
+        property('bua', 'reqd', !hidden.has('bua') && originalRequired.bua);
+        const newDraft = ownerIntake || (form.is_new && form.is_new());
+        property('finishing_type', 'reqd', !hidden.has('finishing_type') && (newDraft || originalRequired.finishing_type));
+        property('delivery_date', 'reqd', true);
+        // Hiding never clears saved values, including historical Land links.
+    }
     function query(field, callback) {
+        if (!control(field)) return;
         if (form.set_query) form.set_query(field, callback);
-        else if (control(field)) control(field).get_query = callback;
+        else control(field).get_query = callback;
     }
     query('unit_category', () => ({ filters: { is_active: 1 } }));
     query('physical_unit_type', () => ({ filters: Object.assign(
@@ -1026,85 +1045,108 @@ function bindUnitSelectors(form, ownerIntake = false) {
     async function typeChanged() {
         const version = ++typeVersion;
         const name = values().physical_unit_type;
-        let standalone = false;
-        let rooms = false;
-        if (name) {
-            const result = await frappe.db.get_value('Real Estate Unit Type', name,
-                ['unit_category', 'can_exist_outside_compound', 'room_counts_applicable']);
+        const categoryAtStart = categoryVersion;
+        const switched = previousType !== name;
+        previousType = name;
+        policy = null;
+        if (switched && Number(values().is_empty_land) === 1) {
+            // A declaration concerns one type, never the next selection. Keep
+            // original linked geography and building data, not a hidden waiver.
+            await form.set_value('is_empty_land', 0);
             if (!isCurrent() || version !== typeVersion || values().physical_unit_type !== name) return;
-            const type = result.message || {};
-            standalone = !!Number(type.can_exist_outside_compound);
-            rooms = Number(type.room_counts_applicable) !== 0;
-            if (type.unit_category && values().unit_category !== type.unit_category) await form.set_value('unit_category', type.unit_category);
         }
-        property('project', 'reqd', !!name && !standalone);
-        property('destination', 'reqd', true);
-        // Counts stay optional at intake; confirmation distinguishes unknown
-        // from an actual zero. Room applicability is controlled by the master.
-        ['bedrooms', 'bathrooms', 'has_nanny_room', 'has_driver_room'].forEach((field) => {
-            if (control(field)) property(field, 'hidden', !!name && !rooms);
-        });
-        if (control('room_counts_confirmed')) property('room_counts_confirmed', 'hidden', !!name && !rooms);
+        applyPolicy();
+        if (!name) return;
+        const result = await frappe.db.get_value('Real Estate Unit Type', name,
+            ['unit_category', 'is_active', 'is_land', 'can_exist_outside_compound', 'room_counts_applicable']);
+        if (!isCurrent() || version !== typeVersion || values().physical_unit_type !== name) return;
+        const type = result.message;
+        if (categoryAtStart !== categoryVersion && values().unit_category !== type?.unit_category) return;
+        if (!type || Number(type.is_active) !== 1) throw new Error(__('Choose an active Unit Type.'));
+        policy = {name, land: Number(type.is_land) === 1,
+            standalone: Number(type.can_exist_outside_compound) === 1,
+            rooms: Number(type.room_counts_applicable) === 1};
+        if (type.unit_category && values().unit_category !== type.unit_category) {
+            syncingCategory = true;
+            try { await form.set_value('unit_category', type.unit_category); }
+            finally { syncingCategory = false; }
+        }
+        if (!isCurrent() || version !== typeVersion || values().physical_unit_type !== name) return;
+        applyPolicy();
     }
     async function categoryChanged() {
+        if (syncingCategory) return;
+        const version = ++categoryVersion;
         const category = values().unit_category;
         const name = values().physical_unit_type;
         if (!name || !category) return;
         const result = await frappe.db.get_value('Real Estate Unit Type', name, 'unit_category');
-        if (!isCurrent() || values().unit_category !== category || values().physical_unit_type !== name) return;
+        if (!isCurrent() || version !== categoryVersion || values().unit_category !== category || values().physical_unit_type !== name) return;
         if (result.message && result.message.unit_category !== category) await form.set_value('physical_unit_type', null);
     }
     async function projectChanged() {
-        if (changingProject) return;
+        // Only parent-field callbacks are suppressed during projections. A new
+        // project selection must supersede an older response, even mid-write.
+        const version = ++projectVersion;
         const project = values().project;
+        applyPolicy();
         if (!project) {
             if (previousProject) {
                 previousProject = null;
                 changingProject = true;
                 try {
                     await form.set_value('developer', null);
+                    if (!isCurrent() || version !== projectVersion || values().project) return;
                     await form.set_value('destination', null);
                 } finally { changingProject = false; }
             }
+            if (!isCurrent() || version !== projectVersion || values().project) return;
             property('destination', 'read_only', false);
             property('developer', 'read_only', false);
             await placesChanged();
             return;
         }
         previousProject = project;
+        const destination = values().destination;
+        const developer = values().developer;
         const response = await frappe.db.get_value('Real Estate Project', project, ['destination', 'developer']);
-        if (!isCurrent() || values().project !== project) return;
+        const current = () => isCurrent() && version === projectVersion && values().project === project;
+        if (!current() || values().destination !== destination || values().developer !== developer) return;
         const parents = response.message || {};
         changingProject = true;
         try {
             await form.set_value('destination', parents.destination || null);
+            if (!current() || values().destination !== (parents.destination || null) || values().developer !== developer) return;
             await form.set_value('developer', parents.developer || null);
         } finally { changingProject = false; }
+        if (!current()) return;
         property('destination', 'read_only', true);
         property('developer', 'read_only', true);
+        applyPolicy();
         await placesChanged();
     }
     async function destinationChanged() {
         if (changingProject) return;
         const version = ++destinationVersion;
-        const doc = values();
-        if (doc.project) {
-            const project = doc.project;
-            const destination = doc.destination;
+        const destination = values().destination;
+        const project = values().project;
+        const current = () => isCurrent() && version === destinationVersion && values().destination === destination;
+        if (project) {
             const result = await frappe.db.get_value('Real Estate Project', project, 'destination');
-            if (!isCurrent() || values().project !== project || values().destination !== destination) return;
+            if (!current() || values().project !== project) return;
             if ((result.message || {}).destination !== destination) {
-                // Keep the newly selected explicit destination when clearing
-                // an incompatible project; do not restore the stale parents.
+                // Keep explicit new geography while removing incompatible parents.
                 previousProject = null;
                 await form.set_value('project', null);
+                if (!current() || values().project) return;
                 await form.set_value('developer', null);
             }
         }
         const loaded = await placesChanged();
-        if (!isCurrent() || version !== destinationVersion || (!loaded && values().destination)) return;
+        if (!current() || (!loaded && destination)) return;
         const developer = values().developer;
         if (developer && !developers.includes(developer)) await form.set_value('developer', null);
+        applyPolicy();
     }
     async function developerChanged() {
         if (changingProject || !values().project) return;
@@ -1116,15 +1158,32 @@ function bindUnitSelectors(form, ownerIntake = false) {
             previousProject = null;
             await form.set_value('project', null);
         }
+        applyPolicy();
     }
-    const handlers = { unit_category: categoryChanged, physical_unit_type: typeChanged,
-        destination: destinationChanged, developer: developerChanged, project: projectChanged };
+    const handlers = Object.fromEntries(Object.entries({unit_category: categoryChanged, physical_unit_type: typeChanged,
+        destination: destinationChanged, developer: developerChanged, project: projectChanged, is_empty_land: applyPolicy})
+        .map(([field, handler]) => [field, tracked(handler)]));
+    handlers.prepareSubmit = async () => {
+        // Wait for dependency edits, then recheck the latest master, not the
+        // stale values argument captured by Dialog before async lookups finish.
+        while (pending.size) await Promise.all([...pending]);
+        await handlers.physical_unit_type();
+        while (pending.size) await Promise.all([...pending]);
+        if (!isCurrent() || (values().physical_unit_type && (!policy || policy.name !== values().physical_unit_type))) {
+            throw new Error(__('Property changed while loading. Review and submit again.'));
+        }
+        applyPolicy();
+        const draft = {...values()};
+        hiddenFields(draft).forEach((field) => delete draft[field]);
+        return draft;
+    };
     if (ownerIntake) {
         Object.entries(handlers).forEach(([field, handler]) => { if (control(field)) control(field).df.onchange = handler; });
     }
+    handlers.isCurrent = isCurrent;
     form._unitSelectors = handlers;
-    void typeChanged();
-    void placesChanged();
+    void handlers.physical_unit_type().catch(() => {});
+    void tracked(placesChanged)().catch(() => {});
     if (values().project) {
         property('destination', 'read_only', true);
         property('developer', 'read_only', true);
@@ -1139,12 +1198,14 @@ REAL_ESTATE_UNIT_DEFAULTS_SCRIPT = UNIT_DEPENDENT_SELECTORS_SCRIPT + r"""
 frappe.ui.form.on('Real Estate Unit', {
     onload(frm) { bindUnitSelectors(frm); },
     refresh(frm) {
+        if (!frm._unitSelectors?.isCurrent()) bindUnitSelectors(frm);
         frm.set_df_property('status', 'read_only', 1);
         // Existing ownership is immutable; a first assignment remains possible.
         frm.set_df_property('owner_lead', 'read_only', !!(!frm.is_new() && frm.doc.owner_lead));
         const version = (frm._inventoryReadinessVersion || 0) + 1;
         frm._inventoryReadinessVersion = version;
         if (frm._inventoryReadinessIndicator) frm._inventoryReadinessIndicator.remove();
+        if (frm._inventoryPacketIndicator) frm._inventoryPacketIndicator.remove();
         if (frm.is_new()) return;
         const name = frm.doc.name;
         const modified = frm.doc.modified;
@@ -1160,6 +1221,11 @@ frappe.ui.form.on('Real Estate Unit', {
             // purpose control or publication claim is returned by this API.
             indicator.attr('title', (result.missing || []).map((reason) => reason.startsWith('listing_purpose') ? __('Transaction configuration') : __(reason.replace(/_/g, ' '))).join(', '));
             frm._inventoryReadinessIndicator = indicator;
+            if (typeof result.packet_ready === 'boolean') {
+                const packet = frm.dashboard.add_indicator(result.packet_ready ? __('Private Packet Complete') : __('Private Packet Incomplete'), result.packet_ready ? 'green' : 'orange');
+                packet.attr('title', (result.packet_missing || []).map((reason) => reason.startsWith('listing_purpose') ? __('Transaction configuration') : __(reason.replace(/_/g, ' '))).join(', '));
+                frm._inventoryPacketIndicator = packet;
+            }
         }).catch(() => { /* Readiness display must not block editing or saving. */ });
     },
     unit_category(frm) { return frm._unitSelectors.unit_category(); },
@@ -1167,6 +1233,17 @@ frappe.ui.form.on('Real Estate Unit', {
     destination(frm) { return frm._unitSelectors.destination(); },
     developer(frm) { return frm._unitSelectors.developer(); },
     project(frm) { return frm._unitSelectors.project(); },
+    is_empty_land(frm) { return frm._unitSelectors.is_empty_land(); },
+    async validate(frm) {
+        const draft = await frm._unitSelectors.prepareSubmit();
+        // Only new drafts are sanitized. Saved hidden historical values survive
+        // type changes and normal saves rather than being silently erased.
+        if (frm.is_new()) {
+            Object.keys(frm.doc).forEach((field) => {
+                if (frm.fields_dict[field] && !(field in draft)) delete frm.doc[field];
+            });
+        }
+    },
 });
 """
 
@@ -1177,9 +1254,13 @@ frappe.ui.form.on('CRM Lead', {
         if (frm.is_new() || frm.doc.party_type !== 'Owner') return;
         frm.add_custom_button(__('Add Property'), async () => {
             const lead = frm.doc.name;
+            const version = (frm._ownerIntakeVersion || 0) + 1;
+            frm._ownerIntakeVersion = version;
+            const currentLead = () => frm._ownerIntakeVersion === version && frm.doc.name === lead && frm.doc.party_type === 'Owner';
             const response = await frappe.call({
                 method: 'real_estate_crm_customs.owner_workflow.get_owner_workflow_context', args: { lead },
             });
+            if (!currentLead()) return;
             const context = response.message || {};
             const current = context.current_action;
             const action = current && current.action_type === 'Add Property' ? current :
@@ -1189,29 +1270,33 @@ frappe.ui.form.on('CRM Lead', {
                 return;
             }
             frappe.model.with_doctype('Real Estate Unit', () => {
-                const sections = [{"label": "Owner and Unit Identity", "name": "owner_unit_identity_section", "opened": true, "columns": [{"name": "column_owner_unit_identity_section", "fields": ["owner_lead", "unit_number"]}]}, {"label": "Property Criteria", "name": "owner_unit_criteria_section", "opened": true, "columns": [{"name": "column_owner_unit_criteria_section", "fields": ["unit_category", "inventory_type", "physical_unit_type", "destination", "developer", "project", "finishing_type", "delivery_date", "bedrooms", "has_nanny_room"]}]}, {"label": "Unit Details", "name": "owner_unit_details_section", "opened": true, "columns": [{"name": "column_owner_unit_details_section", "fields": ["floor", "number_of_floors", "bua", "area_uom", "land_area", "garden_area", "roof_area", "terrace_area", "bathrooms", "has_driver_room", "has_storage_room", "has_parking", "fast_selling", "room_counts_confirmed", "installments_status"]}]}, {"label": "Owner Pricing", "name": "owner_unit_pricing_section", "opened": true, "columns": [{"name": "column_owner_unit_pricing_section", "fields": ["pricing_method"]}]}, {"label": "Financial Information", "name": "owner_unit_financial_section", "opened": true, "columns": [{"name": "column_owner_unit_financial_section", "fields": ["over_type", "over_price", "paid", "remaining", "total_at_contract", "down_payment", "total_selling_price", "maintenance_included", "paid_maintenance", "remaining_maintenance", "total_maintenance", "rental_monthly_rate", "rental_daily_rate"]}]}];
+                if (!currentLead()) return;
+                const sections = __OWNER_UNIT_INTAKE_LAYOUT__;
                 const fields = [];
                 const forbidden = new Set(['owner_lead', 'inventory_type']);
                 sections.forEach((section) => {
-                    fields.push({ fieldtype: 'Section Break', label: __(section.label) });
-                    section.columns.forEach((column) => column.fields.forEach((fieldname) => {
-                        const source = frappe.meta.get_docfield('Real Estate Unit', fieldname);
-                        if (!source) return;
-                        const field = Object.assign({}, source);
-                        // Intake is deliberately different from general quick
-                        // entry: no availability, lifecycle or pre-save upload.
-                        delete field.fetch_from;
-                        delete field.mandatory_depends_on;
-                        delete field.read_only_depends_on;
-                        delete field.depends_on;
-                        field.reqd = ['unit_number', 'physical_unit_type', 'destination', 'pricing_method'].includes(fieldname);
-                        field.label = __(field.label);
-                        if (fieldname === 'owner_lead') Object.assign(field, { default: lead, read_only: 1 });
-                        if (fieldname === 'inventory_type') Object.assign(field, { default: 'Resale', read_only: 1 });
-                        if (fieldname === 'pricing_method') field.default = 'Owner Price';
-                        if (['bedrooms', 'bathrooms'].includes(fieldname)) delete field.default;
-                        fields.push(field);
-                    }));
+                    fields.push({ fieldtype: 'Section Break', fieldname: section.name, label: __(section.label) });
+                    section.columns.forEach((column, index) => {
+                        if (index) fields.push({ fieldtype: 'Column Break', fieldname: column.name });
+                        column.fields.forEach((fieldname) => {
+                            const source = frappe.meta.get_docfield('Real Estate Unit', fieldname);
+                            if (!source) return;
+                            const field = Object.assign({}, source);
+                            // Intake is deliberately different from general quick
+                            // entry: no availability, lifecycle or pre-save upload.
+                            delete field.fetch_from;
+                            delete field.mandatory_depends_on;
+                            delete field.read_only_depends_on;
+                            delete field.depends_on;
+                            field.reqd = ['unit_number', 'physical_unit_type', 'destination', 'finishing_type', 'delivery_date', 'area_uom', 'pricing_method'].includes(fieldname);
+                            field.label = __(fieldname === 'unit_number' ? 'Unit Number' : field.label);
+                            if (fieldname === 'owner_lead') Object.assign(field, { default: lead, read_only: 1 });
+                            if (fieldname === 'inventory_type') Object.assign(field, { default: 'Resale', read_only: 1 });
+                            if (fieldname === 'pricing_method') field.default = 'Owner Price';
+                            if (['bedrooms', 'bathrooms'].includes(fieldname)) delete field.default;
+                            fields.push(field);
+                        });
+                    });
                 });
                 // Keep one request key for retries, including a lost response.
                 const requestId = frappe.utils.get_random(32);
@@ -1221,16 +1306,18 @@ frappe.ui.form.on('CRM Lead', {
                     primary_action_label: __('Create Property'),
                     async primary_action(values) {
                         if (submitting) return;
-                        const unitData = {};
-                        fields.forEach((field) => {
-                            const key = field.fieldname;
-                            if (!key || field.read_only || forbidden.has(key)) return;
-                            const value = values[key];
-                            if (value !== undefined && value !== null && value !== '') unitData[key] = value;
-                        });
                         submitting = true;
                         dialog.get_primary_btn().prop('disabled', true);
                         try {
+                            values = await dialog._unitSelectors.prepareSubmit();
+                            const unitData = {};
+                            fields.forEach((field) => {
+                                const key = field.fieldname;
+                                const df = dialog.fields_dict[key] && dialog.fields_dict[key].df;
+                                if (!key || !df || ['Section Break', 'Column Break'].includes(df.fieldtype) || df.hidden || df.read_only || forbidden.has(key)) return;
+                                const value = values[key];
+                                if (value !== undefined && value !== null && value !== '') unitData[key] = value;
+                            });
                             await frappe.call({
                                 method: 'real_estate_crm_customs.owner_workflow.submit_owner_action',
                                 args: {
@@ -1265,7 +1352,7 @@ frappe.ui.form.on('CRM Lead', {
         }
     },
 });
-"""
+""".replace("__OWNER_UNIT_INTAKE_LAYOUT__", json.dumps(OWNER_UNIT_INTAKE_LAYOUT))
 
 
 def retired_layout_fields(doctype):
@@ -1480,7 +1567,9 @@ def apply_december_layout_contract():
                 make_property_setter("Real Estate Unit", "listing_purpose", property_name, "1" if property_name in ("hidden", "read_only") else "0", "Check")
         if meta.has_field("status"):
             make_property_setter("Real Estate Unit", "status", "read_only", "1", "Check")
-        for fieldname in ("unit_layout", "payment_sheet", "unit_photo"):
+        if meta.has_field("unit_number"):
+            make_property_setter("Real Estate Unit", "unit_number", "label", "Unit Number", "Data")
+        for fieldname in ("unit_layout", "payment_sheet", "unit_photo", "building_design"):
             if meta.has_field(fieldname):
                 make_property_setter("Real Estate Unit", fieldname, "depends_on", "eval:!doc.__islocal", "Data")
         frappe.clear_cache(doctype="Real Estate Unit")
@@ -1721,8 +1810,17 @@ def find_layout_section(layout, section_name):
 def ensure_real_estate_layouts():
     for layout_name, settings in REAL_ESTATE_FIELD_LAYOUTS.items():
         doc = get_or_create_fields_layout(settings["doctype"], settings["type"])
-        doc.layout = json.dumps(settings["layout"])
-        doc.save(ignore_permissions=True)
+        try:
+            existing = json.loads(doc.layout or "[]")
+        except (TypeError, ValueError):
+            frappe.log_error(title="Real estate layout needs review", message=f"{layout_name}: invalid saved JSON retained unchanged")
+            continue
+        if not isinstance(existing, list):
+            frappe.log_error(title="Real estate layout needs review", message=f"{layout_name}: unknown saved format retained unchanged")
+            continue
+        if existing != settings["layout"]:
+            doc.layout = json.dumps(settings["layout"])
+            doc.save(ignore_permissions=True)
 
 
 def ensure_real_estate_standard_views():

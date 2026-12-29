@@ -11,6 +11,7 @@
     "unit_category",
     "abbreviation",
     "is_active",
+    "is_land",
     "can_exist_outside_compound",
     "room_counts_applicable"
   ],
@@ -50,6 +51,13 @@
       "label": "Active"
     },
     {
+      "fieldname": "is_land",
+      "fieldtype": "Check",
+      "label": "Land Type",
+      "default": "0",
+      "description": "Allows agents to explicitly confirm an individual Unit as empty land. Managers configure this applicability; type/category names alone never confirm empty land."
+    },
+    {
       "fieldname": "can_exist_outside_compound",
       "fieldtype": "Check",
       "label": "Can Exist Outside Compound",
@@ -65,7 +73,7 @@
     }
   ],
   "links": [],
-  "modified": "2026-12-10 14:10:00.000000",
+  "modified": "2026-12-29 18:40:00.000000",
   "modified_by": "Administrator",
   "module": "Real Estate CRM Customs",
   "name": "Real Estate Unit Type",

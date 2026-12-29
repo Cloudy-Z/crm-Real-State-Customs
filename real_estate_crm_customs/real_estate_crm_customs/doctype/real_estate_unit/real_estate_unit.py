@@ -267,6 +267,7 @@ def validate_financial_mutation(doc):
 
 
 def validate_unit(doc):
+    validate_empty_land(doc)
     validate_new_unit_completeness(doc)
     validate_owner_immutability(doc)
     if not doc.is_new() and doc.has_value_changed("sku"):
@@ -367,6 +368,38 @@ def _changed(doc, *fieldnames):
     return any(doc.has_value_changed(fieldname) for fieldname in fieldnames)
 
 
+def is_confirmed_empty_land(doc):
+    """A Unit declaration and its live type applicability are both necessary."""
+    if doc.get("is_empty_land") not in (1, "1", True) or not doc.get("physical_unit_type"):
+        return False
+    return frappe.db.get_value(
+        "Real Estate Unit Type", doc.get("physical_unit_type"), "is_land"
+    ) in (1, "1", True)
+
+
+def validate_empty_land(doc):
+    """Validate explicit confirmation on insert/update; never infer or erase facts."""
+    if doc.get("is_empty_land") not in (None, "", 0, "0", False, 1, "1", True):
+        frappe.throw(_("Confirmed Empty Land must be a checkbox value."), frappe.ValidationError)
+    if doc.get("is_empty_land") not in (1, "1", True):
+        return
+    if not is_confirmed_empty_land(doc):
+        frappe.throw(_("Confirmed Empty Land is allowed only for a land Unit Type."), frappe.ValidationError)
+    for fieldname in ("bua", "bedrooms", "bathrooms", "floor", "number_of_floors",
+                      "has_nanny_room", "has_driver_room", "has_storage_room"):
+        value = doc.get(fieldname)
+        if value in (None, ""):
+            continue
+        try:
+            number = Decimal(int(value)) if isinstance(value, bool) else Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            frappe.throw(_("{0} must be a valid number.").format(doc.meta.get_label(fieldname)), frappe.ValidationError)
+        if not number.is_finite():
+            frappe.throw(_("{0} must be finite.").format(doc.meta.get_label(fieldname)), frappe.ValidationError)
+        if number > 0:
+            frappe.throw(_("Confirmed empty land cannot have a positive {0}.").format(doc.meta.get_label(fieldname)), frappe.ValidationError)
+
+
 def validate_new_unit_completeness(doc):
     if not doc.is_new():
         return
@@ -377,7 +410,7 @@ def validate_new_unit_completeness(doc):
             ("finishing_type", _("Finishing Type")),
             ("delivery_date", _("Delivery Date")),
         )
-        if not doc.get(fieldname)
+        if not doc.get(fieldname) and not (fieldname == "finishing_type" and is_confirmed_empty_land(doc))
     ]
     if missing:
         frappe.throw(_("Complete the mandatory Unit fields: {0}.").format(", ".join(missing)))

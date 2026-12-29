@@ -122,7 +122,7 @@ For a request that specifies only Destination, Unit Type, and maximum budget, th
 
 [`requirement_snapshot` and `requirement_amount`](../real_estate_crm_customs/requirement_policy.py#L94) distinguish an absent budget from explicit zero. Each persisted amount has a corresponding `*_set` flag. A database Currency default of zero with a false presence flag means unspecified. A true flag with zero means a real zero ceiling. Values must be finite, non-negative monetary amounts; the normalizer rounds them to two decimal places.
 
-The comparable Buy amount is positive `total_selling_price`, then positive legacy `total_gross`, then positive legacy `price`. Commercial Buy readiness still requires `sale_price_set` and a positive `total_selling_price`; a legacy fallback alone does not make a Unit ready. [`set_financial_values`](../real_estate_crm_customs/real_estate_crm_customs/doctype/real_estate_unit/real_estate_unit.py#L223) derives that total from sale inputs. Blank or database-default-zero inputs do not establish a free quote. Paid maintenance alone does not establish a sale price.
+The comparable Buy amount is positive `total_selling_price`, then positive legacy `total_gross`, then positive legacy `price`. Commercial Buy readiness still requires `sale_price_set` and a positive `total_selling_price`; a legacy fallback alone does not make a Unit ready. [`set_financial_values`](../real_estate_crm_customs/real_estate_crm_customs/doctype/real_estate_unit/real_estate_unit.py) derives that total from sale inputs. Blank or database-default-zero inputs do not establish a free quote. Paid maintenance alone does not establish a sale price.
 
 [`calculate_unit_financials`](../real_estate_crm_customs/unit_financials.py#L45) calculates actual selling price from down payment plus Remaining, including already-paid maintenance only when selected. Remaining maintenance is not added to that selling price. These Unit calculations do not establish a verified Buyer financing plan. Smart Match currently leaves down-payment and monthly-installment comparison unknown even when a calculated Unit `down_payment` or a payment-sheet attachment exists.
 
@@ -155,11 +155,22 @@ Resale needs an Owner. Primary inventory must not have one. Owner-linked invento
 
 `ready` and `missing` describe commercial eligibility. `packet_ready` requires that eligibility plus packet completeness. `packet_missing` includes commercial failures and any packet gaps.
 
-The packet needs a private Unit-specific layout, a confirmed installment state, and a payment sheet when installments remain or are Outstanding. It also needs a private Unit photo once delivery is today or earlier. Date rollover uses the live site date, not a stale stored delivery label. Missing layout, photo, payment sheet, or confirmed installment status does not make an otherwise commercially ready Unit disappear from matching.
+| Condition at the time of the check | Required private evidence |
+|---|---|
+| Every Unit except confirmed empty land | Unit-specific Layout (`unit_layout`), not a Compound plan |
+| Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) and a consistent Outstanding declaration |
+| Delivery today or earlier, using the site date | Unit Pictures (`unit_photo`) |
+| Delivery in the future | Building Design (`building_design`, PDF or supported image) |
+
+These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. On delivery day the required media changes to Unit Pictures without a save. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
+
+For example, an otherwise eligible standalone Residential Land Unit with positive land area, no finishing and no documents can match only after explicit empty-land confirmation. If delivery is tomorrow and installments are None, `ready` can be true while `packet_missing` contains just `building_design`. Tomorrow it contains `unit_photo` instead. A conventional parcel without confirmation does not get the exemption.
+
+`reverse_matching._fingerprint` includes the explicit confirmation because it can change commercial eligibility. An unchecked value retains the earlier signature. Building Design does not influence the score or trigger a new match. The eligibility rule lives in `inventory_readiness._structural_missing`; the delivery and document rules live in `inventory_readiness.inventory_readiness`.
 
 Optional files may be absent on save. Supplied files must pass `validate_inventory_evidence`: separate private File records bound to the exact Unit and evidence field, supported content type, and readable valid content. Public/remote URLs, broken files, duplicated aliases, another Unit's attachments, and Owner legal files reused as marketing evidence are rejected. Current-user staged private uploads can be claimed transactionally during save. Readiness APIs return reason codes, not evidence URLs or Owner documents.
 
-The Unit form in [`RealEstateForm.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/pages/RealEstateForm.vue#L98) and [`OwnerListingWorkflow.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/components/OwnerListingWorkflow.vue#L92) shows commercial readiness. Its linked-Buyer/view metrics are separate from suggestion counts. The backend exposes a permission-safe `count_suggestions(unit=...)` API; a Unit badge is not wired into these inspected components. Packet completeness grants no website or publication approval.
+The Unit form [`RealEstateForm.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/pages/RealEstateForm.vue) and [`OwnerListingWorkflow.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/components/OwnerListingWorkflow.vue) show commercial status and separate packet gaps. Its linked-Buyer/view metrics are separate from suggestion counts. The backend exposes a permission-safe `count_suggestions(unit=...)` API; a Unit badge is not wired into these inspected components. Packet completeness grants no website or publication approval.
 
 The separation is exercised by `test_internal_inventory_can_be_ready_without_marketing_packet` in [`test_unit_intake_readiness.py`](../tests/test_unit_intake_readiness.py).
 

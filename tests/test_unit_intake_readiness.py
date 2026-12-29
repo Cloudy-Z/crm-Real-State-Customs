@@ -66,7 +66,7 @@ class DB:
     def __init__(self):
         self.types = {
             "Apartment": Row(name="Apartment", is_active=1, unit_category="Residential", can_exist_outside_compound=0, room_counts_applicable=1),
-            "Residential Land": Row(name="Residential Land", is_active=1, unit_category="Land / Plots", can_exist_outside_compound=1, room_counts_applicable=0),
+            "Residential Land": Row(name="Residential Land", is_land=1, is_active=1, unit_category="Land / Plots", can_exist_outside_compound=1, room_counts_applicable=0),
         }
         self.projects = {"P1": Row(name="P1", destination="Cairo", developer="Dev")}
         self.files = {}
@@ -349,9 +349,69 @@ class ReadinessTests(unittest.TestCase):
         self.fake.db.files[name] = row
         return row
 
-    def test_offplan_confirmed_none_ready_without_photos_or_sheet(self):
-        self.assertEqual(self.mod.inventory_readiness(self.unit), {"ready": True, "missing": [], "packet_ready": True, "packet_missing": []})
+    def test_offplan_needs_private_building_design_but_not_a_photo_or_sheet(self):
+        result = self.mod.inventory_readiness(self.unit)
+        self.assertEqual(result, {"ready": True, "missing": [], "packet_ready": False, "packet_missing": ["building_design"]})
+        self.unit.building_design = "/private/files/design.pdf"
+        row = self.file("design", "building_design", self.unit.building_design)
+        self.assertTrue(self.mod.inventory_readiness(self.unit)["packet_ready"])
+        for facts in ({"is_private": 0}, {"attached_to_name": "U2"}, {"attached_to_field": "unit_layout"}, {"broken": True}):
+            with self.subTest(facts=facts):
+                self.fake.db.files["design"] = Row(**dict(row, **facts))
+                self.assertIn("building_design", self.mod.inventory_readiness(self.unit)["packet_missing"])
+                with self.assertRaises(Error):
+                    self.mod.validate_inventory_evidence(self.unit)
         self.assertTrue(self.mod.unit_is_inventory_ready(self.unit, "Buy"))
+
+    def test_explicit_empty_land_only_waives_layout_and_finishing(self):
+        self.unit.update(project=None, developer=None, physical_unit_type="Residential Land", unit_category="Land / Plots",
+                         bua=0, land_area=650, bedrooms=0, bathrooms=0, unit_layout=None, finishing_type=None)
+        result = self.mod.inventory_readiness(self.unit)
+        self.assertIn("unit_layout", result["packet_missing"])
+        self.assertIn("finishing_type", result["missing"])
+        self.unit.is_empty_land = 1
+        result = self.mod.inventory_readiness(self.unit)
+        self.assertTrue(result["ready"])
+        self.assertEqual(result["packet_missing"], ["building_design"])
+        self.unit.delivery_date = "2026-12-10"
+        self.unit.installments_status = "Outstanding"
+        self.assertEqual(set(self.mod.inventory_readiness(self.unit)["packet_missing"]), {"unit_photo", "payment_sheet"})
+        self.unit.unit_photo = "/private/files/rtm.jpg"
+        self.unit.payment_sheet = "/private/files/sheet.pdf"
+        self.file("rtm", "unit_photo", self.unit.unit_photo)
+        self.file("sheet", "payment_sheet", self.unit.payment_sheet)
+        self.assertTrue(self.mod.inventory_readiness(self.unit)["packet_ready"])
+        self.unit.bua = 80
+        self.assertIn("empty_land_consistency", self.mod.inventory_readiness(self.unit)["missing"])
+
+    def test_misclassified_empty_land_and_aliased_layout_never_waive_evidence(self):
+        self.unit.update(is_empty_land=1, bua=0, land_area=100, bedrooms=0, bathrooms=0, unit_layout=None)
+        result = self.mod.inventory_readiness(self.unit)
+        self.assertFalse(result["ready"])
+        self.assertIn("unit_layout", result["packet_missing"])
+        self.unit.update(is_empty_land=0, building_design="/private/files/layout.pdf", unit_layout="/private/files/layout.pdf")
+        with self.assertRaises(Error):
+            self.mod.validate_inventory_evidence(self.unit)
+        self.assertEqual(set(self.mod.inventory_readiness(self.unit)["packet_missing"]), {"unit_layout", "building_design"})
+
+    def test_invalid_date_never_guesses_a_media_type(self):
+        for value in (None, "not-a-date", "0000-00-00"):
+            with self.subTest(value=value):
+                self.unit.delivery_date = value
+                result = self.mod.inventory_readiness(self.unit)
+                self.assertIn("valid_delivery_date" if value else "delivery_date", result["missing"])
+                self.assertFalse({"building_design", "unit_photo"}.intersection(result["packet_missing"]))
+
+    def test_empty_land_requires_area_and_active_consistent_type(self):
+        self.unit.update(physical_unit_type="Residential Land", unit_category="Land / Plots", is_empty_land=1,
+                         bedrooms=0, bathrooms=0, bua=0, land_area=0, unit_layout=None)
+        self.assertIn("positive_area", self.mod.inventory_readiness(self.unit)["missing"])
+        self.unit.land_area = 150
+        self.unit.unit_category = "Residential"
+        self.assertIn("unit_layout", self.mod.inventory_readiness(self.unit)["packet_missing"])
+        self.unit.unit_category = "Land / Plots"
+        self.fake.db.types["Residential Land"].is_active = 0
+        self.assertIn("unit_layout", self.mod.inventory_readiness(self.unit)["packet_missing"])
 
     def test_date_rollover_is_live_not_stored_delivery_status(self):
         self.unit.delivery_status = "Off Plan"

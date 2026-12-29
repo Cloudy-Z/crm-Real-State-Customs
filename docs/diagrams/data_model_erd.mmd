@@ -63,13 +63,16 @@ erDiagram
         Select over_type "Net or Gross"
         Currency total_selling_price "server calculated"
         Select installments_status "packet declaration only"
-        Attach unit_layout "private optional packet"
+        Check is_empty_land "explicit declaration"
+        Attach unit_layout "unless confirmed empty land"
         Attach payment_sheet "private optional packet"
-        Attach unit_photo "private optional packet"
+        Attach unit_photo "private from delivery day"
+        Attach building_design "private before delivery"
     }
     REAL_ESTATE_UNIT_TYPE {
         Check can_exist_outside_compound
         Check room_counts_applicable
+        Check is_land "type permits empty confirmation"
     }
     REAL_ESTATE_MATCH_SUGGESTION {
         Data pair_key "unique request and Unit"

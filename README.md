@@ -12,7 +12,7 @@ This app owns the data model, business rules, workflow engine, Smart Match, migr
 | [AGENTS.md](AGENTS.md) | Rulebook and knowledge base for AI coding agents: invariants, file map, how to make changes safely, verification commands, incident lessons. |
 | [docs/diagrams/](docs/diagrams/) | Editable Mermaid sources for every diagram. |
 | [docs/proposals/owner_unit_workflow/](docs/proposals/owner_unit_workflow/seller_unit_workflow_design.md) | Implemented Owner Lead/Unit listing workflow contract and editable Mermaid diagrams. |
-| [December Buyer and Unit contract](docs/proposals/2026-12-buyer-unit-intake/README.md) | Implemented working-tree rules: linked alternatives, standalone Units, optional initial prices, commercial readiness and separate private packet. Includes editable Mermaid and an [acceptance checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md). |
+| [December Buyer and Unit contract](docs/proposals/2026-12-buyer-unit-intake/README.md) | Implemented working-tree rules: linked alternatives, three-column adaptive Unit forms, optional prices and separate inventory and website-document checks. Includes editable Mermaid and an [acceptance checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md). |
 | [Smart Match](docs/SMART_MATCH.md) | Forward matching, reverse suggestions and guided review. |
 | [Release validation](docs/RELEASE_VALIDATION.md) | Actual December commands/results, site acceptance and deployment status. |
 | [tools/compound_import/](tools/compound_import/IMPORT_GUIDE.md) | Converter and verifier for importing Destinations, Developers, Amenities, Compounds and Phases from a spreadsheet. |
@@ -29,7 +29,7 @@ This app owns the data model, business rules, workflow engine, Smart Match, migr
 - **Sale and Rent.** Units are listed For Sale, For Rent or both. Buyer Interests are Buy or Rent.
 - **Guided Owner listing workflow.** Initial qualification, full Unit intake, Owner-vs-agent pricing, private ownership/ID/agreement evidence, Listed gate and a three-month availability verification.
 - **December intake.** Unit-only Fast Selling, Buyer-only Investor, locked Owner/source intake, standalone-eligible types and optional price on either path. Missing Owner Price uses Collect Owner Price.
-- **Commercial readiness.** Live internal eligibility is separate from Owner approval and optional private packet completeness. No public website/feed/publishing action is included.
+- **Commercial readiness.** Live internal eligibility is separate from Owner approval and optional private packet completeness. Only confirmed empty land can omit Layout. Future delivery requires Building Design, while delivery today or earlier requires Unit Pictures. These rules apply to the private packet, not internal matching. No public website/feed/publishing action is included.
 - **Owner listing insights.** A Unit tracks changes/views and shows distinct active and total linked-Buyer counts in the portal.
 
 ## Requirements

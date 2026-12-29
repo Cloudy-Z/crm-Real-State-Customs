@@ -1,7 +1,7 @@
 # Real Estate CRM: Technical Guide
 
 **Audience:** developers, implementers, administrators, and anyone who needs to understand how the system works.
-**Snapshot:** December implementation, reviewed 10 December 2026. Custom app `main` and CRM portal `develop` must be released together, backend migrate first. Actual checks, branch SHAs and deployments are in [release validation](RELEASE_VALIDATION.md).
+**Snapshot:** December implementation, reviewed 29 December 2026. Custom app `main` and CRM portal `develop` must be released together, backend migrate first. Actual checks, branch SHAs and deployments are in [release validation](RELEASE_VALIDATION.md).
 **Companion files:** [`AGENTS.md`](../AGENTS.md) is the condensed rulebook for AI coding agents. The editable diagrams in [`diagrams/`](diagrams/) are the sources for every diagram in this guide.
 
 The [December contract](proposals/2026-12-buyer-unit-intake/README.md), [editable flow](proposals/2026-12-buyer-unit-intake/unit_matching.mmd), [data model](proposals/2026-12-buyer-unit-intake/requirement_model.mmd) and [acceptance checklist](proposals/2026-12-buyer-unit-intake/acceptance.md) describe linked choices, intake and readiness. [Smart Match](SMART_MATCH.md) maintains forward/reverse matching details. Commercial readiness is independent of optional private packet completeness. No public website, feed or publishing action is included.
@@ -196,13 +196,16 @@ erDiagram
         Select over_type "Net or Gross"
         Currency total_selling_price "server calculated"
         Select installments_status "packet declaration only"
-        Attach unit_layout "private optional packet"
+        Check is_empty_land "explicit declaration"
+        Attach unit_layout "unless confirmed empty land"
         Attach payment_sheet "private optional packet"
-        Attach unit_photo "private optional packet"
+        Attach unit_photo "private from delivery day"
+        Attach building_design "private before delivery"
     }
     REAL_ESTATE_UNIT_TYPE {
         Check can_exist_outside_compound
         Check room_counts_applicable
+        Check is_land "type permits empty confirmation"
     }
     REAL_ESTATE_MATCH_SUGGESTION {
         Data pair_key "unique request and Unit"
@@ -262,6 +265,22 @@ Tax = Paid × 2.5%. Total Price Net = Paid + Over Net + Remaining. Commission = 
 Down Payment = Paid + Gross Over + Paid Maintenance only when Maintenance Included is checked. Total Selling Price = Down Payment + Remaining; `total_gross` mirrors it for compatibility. Total Maintenance = Paid Maintenance + Remaining Maintenance. Remaining Maintenance is never added to Down or selling price. Blank sale inputs stay unknown with no sale-price presence. Only new Units/changed inputs recalculate; status-only saves and closed financial history are protected.
 
 Example: Paid 1,000,000 and Remaining 2,000,000 give Original 3,000,000. Net Over 200,000 produces tax 25,000 and commission 80,000. Gross Over is 305,000, Down 1,305,000 and Total Selling Price 3,305,000. Entering Gross Over 305,000 gives the same results. Including Paid Maintenance 50,000 makes Down 1,355,000 and Total Selling Price 3,355,000; Remaining Maintenance stays separate.
+
+#### Unit and Add Property fields
+
+| Physical property column | Order on a wide screen |
+|---|---|
+| Core and location | Unit Category → Inventory Type → Unit Type → Destination → Developer → Compound → Finishing Status → Delivery Date → Unit Number (per contract) |
+| Dimensions | Floor → Floors → built-up area (BUA), Area Unit, land, garden, roof and terrace areas |
+| Specifications and status | No. of Beds → No. of Baths → Nanny → Driver → Storage → Parking → Availability Status |
+
+The general Unit form shows workflow-controlled Availability Status. Owner Add Property omits it, locks the Owner and Resale source, and keeps Pricing Method. Listing Purpose remains stored for sale/rent eligibility and closing, not shown as an agent choice. Fast Selling is a Unit tag. The Owner panel counts only tagged Units returned to the current user; it does not create an Owner flag.
+
+The Unit Type master answers three independent questions. `can_exist_outside_compound` permits a standalone address, `room_counts_applicable` controls room data, and `is_land` permits the agent to confirm empty land. Never infer these from a translated label, a missing Compound, or zero rooms. Destination remains required. Gas stations and schools can be standalone without receiving the land exemption.
+
+For standalone land, hide Developer and Compound on new intake. Keep a saved Compound link visible. Hide room details for non-room types. Land also omits floors, garden, roof, terrace, storage and parking. Only an explicit **Confirmed Empty Land** (`is_empty_land`) on a land type removes the need for BUA, finishing and layout. Enter a positive land area for commercial readiness. Resolve conflicting building or room values before confirming; do not clear historical data automatically. Unconfirmed land still needs finishing and a layout for the respective gates.
+
+On v16, a Select can silently take its first option. Keep an empty first option for `finishing_type`; otherwise a blank plot acquires Core & Shell and ordinary missing finishing can pass unnoticed. The DocType and controller decide validity, not form visibility. `install.py` supplies the Data Fields, Quick Entry and Desk interactions. `master_data.py` and `patches/v16_0/land_unit_intake.py` initialize the exact known land types without inferring anything about individual Units.
 
 Compound SKUs keep `{compound code}-{type code}-{floor code}-{serial:04d}`. Standalone Units use `STND-########`. Series locking, bounded collision checks and unique keys protect new records. Issued SKUs are immutable. Unit Number is scoped to project, or Destination for standalone inventory. The type flag `can_exist_outside_compound` determines whether Compound is required; room applicability/confirmation is separate from a recorded zero.
 
@@ -542,7 +561,16 @@ The Owner may choose **Owner Price** or **Agent Pricing**; either path permits a
 
 `inventory_readiness.get_inventory_readiness(unit, deal_type)` returns `ready`/`missing` for internal commercial use and separate `packet_ready`/`packet_missing` for an optional private dossier. Buy needs a positive supplied Total Selling Price; Rent needs compatible Resale purpose and positive rent. With no deal parameter it checks all sides of stored purpose. Owner approval alone is not structural readiness, and Save is neither approval nor readiness.
 
-Packet completeness adds Unit-specific `unit_layout`, declared installments (Unknown / None / Outstanding), `payment_sheet` when installments/Remaining are outstanding, and `unit_photo` when delivery is today or earlier. Unknown is not settled. Missing packet evidence never blocks otherwise valid internal matching. Files remain private, distinct and correctly Unit/field-bound with valid content; no legal-file alias, public/remote URL, cross-Unit file or generic Compound plan qualifies. Authorized current-user staged uploads are claimed under lock. Live date/File checks return reason codes, not private URLs or Owner details. No public website, feed, publication state or publish action exists.
+| Condition at the time of the check | Required private evidence |
+|---|---|
+| Every Unit except confirmed empty land | Unit-specific Layout (`unit_layout`), not a Compound plan |
+| Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) and a consistent Outstanding declaration |
+| Delivery today or earlier, using the site date | Unit Pictures (`unit_photo`) |
+| Delivery in the future | Building Design (`building_design`, PDF or supported image) |
+
+These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. On delivery day the required media changes to Unit Pictures without a save. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
+
+Files remain private, distinct and correctly Unit/field-bound with valid content; no legal-file alias, public/remote URL, cross-Unit file or generic Compound plan qualifies. Authorized current-user staged uploads are claimed under lock. Live date/File checks return reason codes, not private URLs or Owner details. No public website, feed, publication state or publish action exists.
 
 ### 8.5 Quarterly verification and recovery
 
@@ -832,7 +860,7 @@ PYTHONPATH=tests python3 -m unittest discover -s tests -p 'test_*.py'
 | `test_party_roles.py`, `test_owner_rename_and_rentals.py` | Roles, Owner rename, Sale/Rent rules and migration |
 | `test_compound_phases_and_categories.py`, `test_developer_founded_in.py` | Compounds, Phases, taxonomy, Developer rules |
 | `test_owner_listing_workflow.py` | Owner Unit pricing/listing eligibility, private legal evidence, scheduler registration and Buyer visibility gate |
-| `test_unit_intake_readiness.py`, `test_december_layouts.py` | Optional-price intake, owner/source guards, standalone identity, commercial versus private-packet policy and installed layouts |
+| `test_unit_intake_readiness.py`, `test_december_layouts.py`, `test_land_intake.py` | Optional-price intake, owner/source guards, standalone identity, commercial versus private-packet policy and installed layouts |
 | `test_buyer_preference_choices.py`, `test_reverse_matching.py` | Linked alternatives/clears, shared candidate scoring, safe migration, durable reverse jobs and suggestion access/lifecycle |
 
 Also validate every JSON file with `orjson`, the strict parser Frappe uses (see `AGENTS.md`).

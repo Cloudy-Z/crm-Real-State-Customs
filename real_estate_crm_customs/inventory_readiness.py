@@ -19,7 +19,7 @@ from frappe import _
 from frappe.utils import getdate, nowdate
 
 UNIT = "Real Estate Unit"
-EVIDENCE_FIELDS = ("unit_layout", "payment_sheet", "unit_photo")
+EVIDENCE_FIELDS = ("unit_layout", "payment_sheet", "unit_photo", "building_design")
 FILE_FIELDS = ["name", "file_url", "is_private", "owner", "attached_to_doctype", "attached_to_name", "attached_to_field"]
 LAYOUT_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
 PHOTO_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -149,7 +149,7 @@ def attach_inventory_evidence(unit):
 
 def _structural_missing(unit):
     missing = []
-    for field in ("unit_number", "sku", "physical_unit_type", "unit_category", "destination", "inventory_type", "finishing_type", "delivery_date"):
+    for field in ("unit_number", "sku", "physical_unit_type", "unit_category", "destination", "inventory_type", "delivery_date"):
         if not unit.get(field):
             missing.append(field)
     if unit.get("inventory_type") not in ("Resale", "Primary", "International"):
@@ -157,12 +157,27 @@ def _structural_missing(unit):
     unit_type = None
     if unit.get("physical_unit_type"):
         unit_type = frappe.db.get_value("Real Estate Unit Type", unit.get("physical_unit_type"),
-            ["name", "unit_category", "is_active", "can_exist_outside_compound", "room_counts_applicable"], as_dict=True)
+            ["name", "unit_category", "is_active", "can_exist_outside_compound", "room_counts_applicable", "is_land"], as_dict=True)
     if not unit_type or not _checked(unit_type.get("is_active")):
         missing.append("active_unit_type")
     elif unit_type.get("unit_category") != unit.get("unit_category"):
         missing.append("unit_category_consistency")
-    if unit_type and _checked(unit_type.get("room_counts_applicable")):
+    # Standalone eligibility alone never proves that a parcel is empty.
+    declared_empty = _checked(unit.get("is_empty_land"))
+    empty_land = bool(
+        declared_empty and unit_type and _checked(unit_type.get("is_active"))
+        and unit_type.get("unit_category") == unit.get("unit_category")
+        and _checked(unit_type.get("is_land"))
+        and not any(_positive(unit.get(key)) for key in (
+            "bua", "bedrooms", "bathrooms", "floor", "number_of_floors",
+            "has_nanny_room", "has_driver_room", "has_storage_room",
+        ))
+    )
+    if declared_empty and not empty_land:
+        missing.append("empty_land_consistency")
+    if not empty_land and not unit.get("finishing_type"):
+        missing.append("finishing_type")
+    if unit_type and not empty_land and _checked(unit_type.get("room_counts_applicable")):
         if not _checked(unit.get("room_counts_confirmed")):
             missing.append("room_counts_confirmed")
         for field in ("bedrooms", "bathrooms"):
@@ -187,12 +202,13 @@ def _structural_missing(unit):
             missing.append("destination_country")
     if unit.get("area_uom") not in ("Sq M", "Sq Ft"):
         missing.append("area_uom")
-    if not any(_positive(unit.get(field)) for field in ("bua", "land_area")):
+    if not _positive(unit.get("land_area")) and (declared_empty or not _positive(unit.get("bua"))):
         missing.append("positive_area")
     if unit.get("delivery_date"):
         try:
-            getdate(unit.get("delivery_date"))
-        except (TypeError, ValueError):
+            if not getdate(unit.get("delivery_date")):
+                missing.append("valid_delivery_date")
+        except (TypeError, ValueError, OverflowError, frappe.ValidationError):
             missing.append("valid_delivery_date")
     for field in ("paid", "over_price", "remaining", "paid_maintenance", "remaining_maintenance"):
         value = unit.get(field)
@@ -270,7 +286,8 @@ def inventory_readiness(unit, deal_type=None):
         unit = frappe.get_doc(UNIT, unit)
     missing = _commercial_missing(unit, deal_type=deal_type)
     packet_missing = list(missing)
-    if not _file_row(unit, "unit_layout"):
+    confirmed_empty = _checked(unit.get("is_empty_land")) and "empty_land_consistency" not in missing
+    if not confirmed_empty and not _file_row(unit, "unit_layout"):
         packet_missing.append("unit_layout")
     state = unit.get("installments_status")
     if state not in ("None", "Outstanding"):
@@ -280,13 +297,13 @@ def inventory_readiness(unit, deal_type=None):
             packet_missing.append("payment_sheet")
         if state != "Outstanding":
             packet_missing.append("installments_status_consistency")
-    try:
-        ready_today = getdate(unit.get("delivery_date")) <= getdate(nowdate()) if unit.get("delivery_date") else False
-    except (TypeError, ValueError):
-        packet_missing.append("valid_delivery_date")
-        ready_today = False
-    if ready_today and not _file_row(unit, "unit_photo"):
-        packet_missing.append("unit_photo")
+    # The site date is authoritative, even if the cached delivery label has not
+    # been refreshed overnight. Do not guess which file is due for an invalid date.
+    if unit.get("delivery_date") and "valid_delivery_date" not in missing:
+        delivered = getdate(unit.get("delivery_date")) <= getdate(nowdate())
+        required_media = "unit_photo" if delivered else "building_design"
+        if not _file_row(unit, required_media):
+            packet_missing.append(required_media)
     packet_missing = list(dict.fromkeys(packet_missing))
     return {"ready": not missing, "missing": missing,
             "packet_ready": not packet_missing, "packet_missing": packet_missing}

@@ -4,7 +4,15 @@ This file is the working memory of the project. Read it fully before you change 
 
 The human-readable explanation of the same system is in [`docs/TECHNICAL_GUIDE.md`](docs/TECHNICAL_GUIDE.md). Editable Mermaid diagrams are in [`docs/diagrams/`](docs/diagrams/).
 
-> Snapshot: December implementation, reviewed 10 December 2026, backend `main` and portal `develop`. Actual commands, counts, site migrations and deployments belong in [release validation](docs/RELEASE_VALIDATION.md). If code and docs disagree, inspect the code and update the affected contract together.
+> Snapshot: December implementation, reviewed 29 December 2026, backend `main` and portal `develop`. Actual commands, counts, site migrations and deployments belong in [release validation](docs/RELEASE_VALIDATION.md). If code and docs disagree, inspect the code and update the affected contract together.
+
+### 29 December: physical intake and document checks
+
+Keep Buyer’s ten ordered criteria separate from the three physical columns. The first ends with contract Unit Number, the second groups floors and areas, and the third ends with workflow-controlled Availability (omit this in Owner intake). Derive Fast Selling badges and count from readable Units only. Never create a competing Lead field.
+
+Use the active Unit Type’s `is_land`, `room_counts_applicable` and `can_exist_outside_compound` independently. Do not infer vacancy. Only explicit `is_empty_land` on valid land permits missing finishing and layout. Require positive land area for commercial use, preserve stored project links and never silently erase historic fields. Keep Destination and issued SKU protections.
+
+Recheck `packet_ready` separately from `ready`. Layout is required except on confirmed empty land. Require a Payment Sheet when outstanding and use the site date: Building Design before delivery, Unit Pictures starting on delivery day, even for empty land. Never publish or serialize private File URLs through readiness. The v16 patch `patches/v16_0/land_unit_intake.py` sets master defaults only. Keep a blank first Finishing Status option to prevent Frappe defaulting to Core & Shell. Exercise fresh install, repeat migration, Owner intake and reverse matching when changing `install.py`, the Unit controller or `inventory_readiness.py`.
 
 ### December contract
 
@@ -311,7 +319,7 @@ General diagnosis method: find the exact lifecycle phase that fails (patch disco
 
 - **Service:** `owner_workflow.py` is intentionally separate from Buyer `Lead Interest` lifecycle. Both write `Lead Action Execution`, but Owner Unit actions use `scope_type = Unit` and are excluded from Interest-scope migration.
 - **Cycle:** Initial qualification call → full sectioned Add Property intake → either Agent Pricing → Price Decision, or Owner Price → Collect Owner Price when missing → Documents Collection → Listed → recurring Availability Verification every three months. Notes remain optional; each completed row creates at most one successor action/Event.
-- **Evidence gate:** Listing requires a sale/rent price appropriate to Listing Purpose, ownership proof, Owner ID/passport, agreement type and signed date. Required proof/ID/agreement uploads must be private, distinct and correctly Unit-bound. Packet layout/sheet/photo files are optional for commercial readiness and remain private. No scheduler marks a Unit available by itself.
+- **Evidence gate:** Listing requires a sale/rent price appropriate to Listing Purpose, ownership proof, Owner ID/passport, agreement type and signed date. Required proof/ID/agreement uploads must be private, distinct and correctly Unit-bound. Packet layout/sheet/photo/design files are optional for commercial readiness and remain private. No scheduler marks a Unit available by itself.
 - **Visibility:** `unit_is_buyer_eligible()` supplies the Owner lifecycle check inside the stricter commercial readiness policy used by Smart Match, manual selection and direct binding. `LeadInterest.validate` is the final backstop.
 - **Buyer linkage:** Buyer Owner Meetings and Showings continue to create their Owner Lead/Unit projections. Buyer closing and lease-release events refresh Owner rollups without changing Buyer authority.
 - **Quarterly job:** `run_daily_listing_verification` changes a due Listed Unit to Verification Due, creates exactly one open verification action/Event, and logs a manager-visible comment after seven overdue days. After 14 days it is no longer matched to newly created Buyer Interests.

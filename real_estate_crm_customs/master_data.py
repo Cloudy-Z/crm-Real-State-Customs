@@ -15,21 +15,26 @@ DEFAULT_UNIT_TYPES = {
 UNIT_TYPE_ALIASES = {"Standalone Villa": "Villa"}
 
 # Exact master identities, never substring guesses on user-created type names.
-STANDALONE_UNIT_TYPES = frozenset({
+LAND_UNIT_TYPES = frozenset({
+    "Land",  # Supported legacy master; existing linked Units remain unchanged.
     "Residential Land", "Commercial Land", "Administrative Land", "Industrial Land",
     "Agricultural Land", "Tourism Land", "Mixed-Use Land", "Coastal Land",
     "Hotel Development Land", "Educational Land", "Medical Land", "Logistics Land",
     "Investment Land", "Recreational Land", "Infrastructure Land", "Desert Land",
     "Farm Land", "Development Plot", "Subdivided Plot", "Large Development Parcel",
-    "Tourism Development Land", "Gas Station", "Petrol Station", "Private School",
+    "Tourism Development Land",
+})
+STANDALONE_UNIT_TYPES = LAND_UNIT_TYPES | frozenset({
+    "Gas Station", "Petrol Station", "Private School",
     "International School", "Language School", "Public School", "Vocational School",
     "School Building", "Religious School",
 })
 
 
 def unit_type_intake_defaults(type_name, category=None):
-    """Defaults for new masters; a manager can later change either flag."""
+    """Defaults for new masters; managers can later change every policy flag."""
     return {
+        "is_land": int(type_name in LAND_UNIT_TYPES),
         "can_exist_outside_compound": int(type_name in STANDALONE_UNIT_TYPES),
         "room_counts_applicable": int(category == "Residential" or type_name in DEFAULT_UNIT_TYPES),
     }
@@ -49,10 +54,35 @@ def ensure_unit_intake_type_defaults():
         if row.name not in categories and row.name not in DEFAULT_UNIT_TYPES:
             continue
         defaults = unit_type_intake_defaults(row.name, categories.get(row.name))
+        if not meta.has_field("is_land"):
+            defaults.pop("is_land")
         updates = {key: value for key, value in defaults.items() if row.get(key) != value}
         if updates:
             frappe.db.set_value("Real Estate Unit Type", row.name, updates, update_modified=False)
             changed += 1
+    return changed
+
+
+def ensure_land_type_defaults():
+    """One-time additive upgrade; never change individual Units or other flags."""
+    if not frappe.db.exists("DocType", "Real Estate Unit Type"):
+        return 0
+    if not frappe.get_meta("Real Estate Unit Type").has_field("is_land"):
+        return 0
+    changed = 0
+    rows = frappe.get_all("Real Estate Unit Type", filters={"name": ["in", sorted(LAND_UNIT_TYPES)]},
+                          fields=["name", "is_land"], limit_page_length=0)
+    for row in rows:
+        if row.name not in LAND_UNIT_TYPES or row.get("is_land") in (1, "1", True):
+            continue
+        frappe.db.savepoint("land_type_defaults")
+        try:
+            frappe.db.set_value("Real Estate Unit Type", row.name, "is_land", 1, update_modified=False)
+            changed += 1
+        except Exception:
+            frappe.db.rollback(save_point="land_type_defaults")
+            frappe.log_error(title="Land Unit Type needs review",
+                             message="Land applicability was not initialized for " + row.name)
     return changed
 
 
@@ -89,6 +119,7 @@ def ensure_legacy_unit_type(value):
             "unit_type_name": canonical_type,
             "abbreviation": abbreviation,
             "is_active": 1,
+            **unit_type_intake_defaults(canonical_type),
         }
     ).insert(ignore_permissions=True)
     return canonical_type

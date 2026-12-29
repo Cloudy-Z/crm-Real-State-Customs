@@ -20,12 +20,19 @@ erDiagram
     CRM_LEAD {
         Check investor "Buyer only"
     }
+    UNIT_TYPE {
+        Check is_land
+        Check can_exist_outside_compound
+        Check room_counts_applicable
+    }
     REAL_ESTATE_UNIT {
         Check fast_selling "Unit only"
         Select pricing_method "Owner Price or Agent Pricing; initial figure optional"
         Select listing_status "Owner approval separate from commercial readiness"
         Select installments_status "private packet only"
-        Attach unit_layout "private"
+        Check is_empty_land "explicit declaration"
+        Attach unit_layout "unless confirmed empty land"
         Attach payment_sheet "private"
-        Attach unit_photo "private"
+        Attach unit_photo "private from delivery day"
+        Attach building_design "private before delivery"
     }
