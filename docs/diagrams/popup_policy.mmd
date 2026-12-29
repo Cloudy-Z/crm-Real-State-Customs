@@ -1,0 +1,21 @@
+flowchart TD
+    M["Manager: Settings or saved Unit Type"] --> D["Choose scope, inventory and context. Edit supported fields."]
+    D --> P["Preview draft through get_form_schema"]
+    P --> A{"Activate or restore with current revision?"}
+    A -->|Stale or invalid| D
+    A -->|Valid POST| S["Real Estate CRM Settings: current and previous snapshots, revision, audit"]
+    S --> R["Resolve each attribute: Global, Category, Type. General source then exact."]
+    T["Readable active types and broad categories"] --> R
+    R --> U["Unit: type flags and physical columns"]
+    R --> O["Owner intake: Unit then Owner at each level, Resale locked"]
+    R --> B["Interest: combine alternative rules. Disagreement means Optional."]
+    U --> V["Unit validation: structural constraints, required answers, protected values"]
+    O --> V
+    I["ORM and imports"] --> V
+    V --> X["Save Unit. Separate readiness and internal matching."]
+    B --> F["Smart Match: optional search, saved constraints preserved"]
+    B --> C["Buyer action or edit: final Interest validation"]
+    F --> C
+    C --> Y["Atomic workflow save. Existing matching and approval rules."]
+    S -. "Controller resolves again from trusted data" .-> V
+    S -. "Controller resolves again from trusted data" .-> C

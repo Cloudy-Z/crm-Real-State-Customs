@@ -1,5 +1,8 @@
 %% Internal commercial readiness is independent of optional private packet.
 flowchart TD
+    FORM["Global, category and type rules from Real Estate CRM Settings"] -->|"Unit or trusted Owner intake"| A
+    FORM -->|"Shared Interest rules"| BUYERFORM["Buyer popup and Smart Match filters. Validate at final save."]
+
     A["Unit intake: Owner action, Desk, API or import"] --> B{"Valid identity, type, geography and ownership?"}
     B -->|No| C["Reject conflicting or invalid fields"]
     B -->|Yes| D["Save Available Unit; initial price optional on either path"]

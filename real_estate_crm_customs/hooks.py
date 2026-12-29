@@ -32,6 +32,14 @@ scheduler_events = {
 }
 
 doc_events = {
+    "Real Estate Unit Type": {
+        "on_trash": "real_estate_crm_customs.form_policy.guard_target",
+        "before_rename": "real_estate_crm_customs.form_policy.guard_target",
+    },
+    "Real Estate Unit Category": {
+        "on_trash": "real_estate_crm_customs.form_policy.guard_target",
+        "before_rename": "real_estate_crm_customs.form_policy.guard_target",
+    },
     "CRM Lead": {
         "validate": "real_estate_crm_customs.api.guard_crm_lead_workflow",
         "on_update": "real_estate_crm_customs.reverse_matching.on_lead_change",

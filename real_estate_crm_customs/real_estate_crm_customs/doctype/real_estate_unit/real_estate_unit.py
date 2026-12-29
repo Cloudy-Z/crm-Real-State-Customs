@@ -118,7 +118,9 @@ class RealEstateUnit(Document):
         validate_closing_state_mutation(self)
         validate_owner_listing_mutation(self)
         validate_unit(self)
+        from real_estate_crm_customs.form_policy import validate_unit_policy
         from real_estate_crm_customs.inventory_readiness import validate_inventory_evidence
+        validate_unit_policy(self)
         validate_inventory_evidence(self)
 
 

@@ -1,5 +1,7 @@
 # December Buyer requirements, Unit intake and matching
 
+The field lists and ranks below are defaults. See [manager configuration](../../CRM_CONTROL_PANEL.md) and the [editable resolver flow](../../diagrams/popup_policy.mmd) for permitted per-type changes. Structural, financial and private evidence rules still apply.
+
 The December working tree implements linked Buyer alternatives, optional initial prices, standalone Unit intake, commercial readiness and internal reverse suggestions. This contract describes backend `main` and portal `develop`, reviewed on 29 December 2026, and supersedes the earlier proposal in this directory. Actual test, site-migration and deployment results belong in [release validation](../../RELEASE_VALIDATION.md).
 
 Read the [technical guide](../../TECHNICAL_GUIDE.md) for the wider workflow and [Smart Match](../../SMART_MATCH.md) for forward and reverse matching. The editable [requirement model](requirement_model.mmd), [intake and matching flow](unit_matching.mmd) and [acceptance checklist](acceptance.md) describe the same contract. Neither repository adds a public website, catalogue, feed or publishing action.

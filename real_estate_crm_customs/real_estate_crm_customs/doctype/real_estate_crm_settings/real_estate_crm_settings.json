@@ -1,0 +1,24 @@
+{
+  "doctype": "DocType",
+  "name": "Real Estate CRM Settings",
+  "module": "Real Estate CRM Customs",
+  "creation": "2026-12-29 19:32:00.000000",
+  "modified": "2026-12-29 19:32:00.000000",
+  "owner": "Administrator",
+  "modified_by": "Administrator",
+  "issingle": 1,
+  "track_changes": 1,
+  "allow_import": 0,
+  "allow_rename": 0,
+  "engine": "InnoDB",
+  "field_order": ["revision", "form_rules", "previous_rules"],
+  "fields": [
+    {"fieldname": "revision", "label": "Published revision", "fieldtype": "Data", "read_only": 1, "description": "Use CRM Settings → Real Estate Control Panel to edit and publish form rules."},
+    {"fieldname": "form_rules", "label": "Published form rules", "fieldtype": "Long Text", "read_only": 1, "hidden": 1},
+    {"fieldname": "previous_rules", "label": "Previous form rules", "fieldtype": "Long Text", "read_only": 1, "hidden": 1}
+  ],
+  "permissions": [
+    {"role": "Sales Manager", "read": 1},
+    {"role": "System Manager", "read": 1}
+  ]
+}

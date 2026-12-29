@@ -957,7 +957,7 @@ function bindUnitSelectors(form, ownerIntake = false) {
     const values = () => form.doc || form.get_values(true) || {};
     const control = (field) => (form.fields_dict || {})[field];
     const property = (field, key, value) => { if (control(field)) form.set_df_property(field, key, value); };
-    const originalRequired = Object.fromEntries(['bua', 'finishing_type'].map((field) => [field, !!(control(field) && control(field).df.reqd)]));
+    const originalRequired = Object.fromEntries(['bua', 'finishing_type'].map((field) => [field, !!(form._unitPolicyBase?.[field]?.reqd ?? control(field)?.df.reqd)]));
     const roomFields = ['bedrooms', 'bathrooms', 'has_nanny_room', 'has_driver_room', 'room_counts_confirmed'];
     const landFields = ['floor', 'number_of_floors', 'has_storage_room', 'has_parking', 'garden_area', 'terrace_area', 'roof_area'];
     let placesVersion = 0;
@@ -971,6 +971,97 @@ function bindUnitSelectors(form, ownerIntake = false) {
     let previousType = values().physical_unit_type;
     let developers = [];
     let policy = null;
+    // Capture unmodified control defaults once, never the previous type's overrides.
+    const base = form._unitPolicyBase || Object.fromEntries(Object.entries(form.fields_dict || {})
+        .filter(([, field]) => field.df && !['Section Break', 'Column Break', 'Tab Break'].includes(field.df.fieldtype))
+        .map(([key, field]) => [key, {hidden: !!field.df.hidden, reqd: !!field.df.reqd,
+            read_only: !!field.df.read_only, label: field.df.label}]));
+    form._unitPolicyBase = base;
+    let schema = null;
+    let schemaError = false;
+    const initialValues = {...values()};
+    const schemaKey = () => JSON.stringify([values().physical_unit_type || '', values().unit_category || '', ownerIntake ? 'Resale' : values().inventory_type || '']);
+    let loadedKey = null;
+    const positions = form._unitPolicyPositions || new Map();
+    form._unitPolicyPositions = positions;
+    const layout = form.layout || form;
+    const coreColumns = __UNIT_PROPERTY_COLUMNS__;
+    const capturePositions = () => {
+        positions.forEach(({field}, key) => { if (control(key) !== field) positions.delete(key); });
+        Object.entries(form.fields_dict || {}).forEach(([key, field]) => {
+            if (positions.get(key)?.field !== field) positions.delete(key);
+            if (positions.has(key) || !field.section || !field.$wrapper?.length) return;
+            const columns = field.section.columns || [];
+            const column = columns.findIndex((item) => item.form?.get(0) === field.$wrapper.parent().get(0));
+            if (column < 0) return;
+            const peers = field.section.fields_list || [];
+            const sameColumn = peers.filter((item) => item.$wrapper?.parent().get(0) === columns[column].form.get(0));
+            const coreColumn = coreColumns.findIndex((fields) => fields.includes(key));
+            // Native Desk retains its existing sections. Only the physical block
+            // already sharing three columns gets the December default ordering.
+            const physical = coreColumn >= 0 && columns.length === 3 &&
+                coreColumns.flat().filter((name) => control(name)?.section === field.section).length > 10;
+            positions.set(key, {field, section: field.section, column: physical ? coreColumn : column,
+                rank: physical ? (coreColumns[coreColumn].indexOf(key) + 1) * 10 : (sameColumn.indexOf(field) + 1) * 10,
+                index: peers.indexOf(field)});
+        });
+    };
+    function displayPolicy() {
+        capturePositions();
+        const rules = schema?.fields || {};
+        const groups = new Map();
+        positions.forEach((original, key) => {
+            const rule = rules[key] || {};
+            const columns = original.section.columns;
+            const requested = Number(rule.column) || original.column + 1;
+            // Never create columns or cross a Section/Tab boundary. A custom
+            // one-column section cannot honour a request for physical column 3.
+            const column = requested >= 1 && requested <= columns.length ? requested - 1 : original.column;
+            const rank = Number(rule.position) > 0 ? Number(rule.position) : original.rank;
+            const group = groups.get(original.section) || [];
+            group.push({...original, key, column, rank});
+            groups.set(original.section, group);
+        });
+        groups.forEach((group, section) => {
+            group.sort((a, b) => a.column - b.column || a.rank - b.rank || a.index - b.index);
+            group.forEach(({field, key, column}) => {
+                if (field.df.hidden) field.$wrapper.detach();
+                else {
+                    const parent = section.columns[column].form;
+                    field.$wrapper.appendTo(parent);
+                    field.parent = parent.get(0);
+                }
+            });
+            // Keep keyboard navigation in the same order as the DOM. Controls,
+            // inputs, values, tables and their listeners are never rebuilt.
+            const ordered = group.map(({field}) => field);
+            const reorder = (list) => {
+                if (!list) return;
+                let index = 0;
+                for (let i = 0; i < list.length; i++) if (ordered.includes(list[i])) list[i] = ordered[index++];
+            };
+            reorder(section.fields_list);
+            reorder(layout.fields_list);
+        });
+        if (layout.refresh_sections) layout.refresh_sections();
+    }
+    const failureMessage = __('Could not load property field settings. Retry field settings or submit again.');
+    function notifySchemaFailure() {
+        if (!isCurrent()) return;
+        schemaError = true;
+        if (form.set_intro) form.set_intro(failureMessage, 'orange');
+        else if (frappe.show_alert) frappe.show_alert({message: failureMessage, indicator: 'orange'});
+    }
+    async function fetchSchema() {
+        const doc = values();
+        return frappe.call({
+            method: 'real_estate_crm_customs.form_policy.get_form_schema',
+            args: {context: ownerIntake ? 'Owner' : 'Unit',
+                unit_types: doc.physical_unit_type ? [doc.physical_unit_type] : [],
+                unit_categories: !doc.physical_unit_type && doc.unit_category ? [doc.unit_category] : [],
+                inventory_type: ownerIntake ? 'Resale' : doc.inventory_type || ''},
+        });
+    }
     const pending = new Set();
     function tracked(handler) {
         return (...args) => {
@@ -982,12 +1073,17 @@ function bindUnitSelectors(form, ownerIntake = false) {
     }
     function hiddenFields(doc = values()) {
         const hidden = new Set();
+        Object.entries(schema?.fields || {}).forEach(([field, rule]) => {
+            if (rule.mode === 'Hidden' && control(field) && !base[field]?.read_only && !['unit_category', 'inventory_type', 'physical_unit_type', 'destination', 'unit_number', 'owner_lead'].includes(field)) hidden.add(field);
+        });
         if (!policy || policy.name !== doc.physical_unit_type) return hidden;
         if (!policy.rooms || policy.land) roomFields.forEach((field) => hidden.add(field));
         if (policy.land) landFields.forEach((field) => hidden.add(field));
         if (!policy.land) hidden.add('is_empty_land');
         if (policy.land && policy.standalone && !doc.project) {
-            hidden.add('project'); hidden.add('developer');
+            ['project', 'developer'].forEach((field) => {
+                if (!['Required', 'Optional', 'Read Only'].includes(schema?.fields?.[field]?.mode)) hidden.add(field);
+            });
         }
         if (policy.land && Number(doc.is_empty_land) === 1) {
             hidden.add('bua'); hidden.add('finishing_type');
@@ -997,6 +1093,10 @@ function bindUnitSelectors(form, ownerIntake = false) {
     function applyPolicy() {
         if (!isCurrent()) return;
         const doc = values();
+        Object.entries(base).forEach(([field, defaults]) => {
+            ['hidden', 'reqd', 'label'].forEach((key) => property(field, key, defaults[key]));
+            property(field, 'read_only', defaults.read_only || (['destination', 'developer'].includes(field) && !!doc.project) || (field === 'owner_lead' && !ownerIntake && form.is_new && !form.is_new() && !!doc.owner_lead));
+        });
         const known = policy && policy.name === doc.physical_unit_type;
         const hidden = hiddenFields(doc);
         [...roomFields, ...landFields, 'is_empty_land', 'project', 'developer', 'bua', 'finishing_type'].forEach((field) => {
@@ -1012,6 +1112,23 @@ function bindUnitSelectors(form, ownerIntake = false) {
         const newDraft = ownerIntake || (form.is_new && form.is_new());
         property('finishing_type', 'reqd', !hidden.has('finishing_type') && (newDraft || originalRequired.finishing_type));
         property('delivery_date', 'reqd', true);
+        Object.entries(schema?.fields || {}).forEach(([field, rule]) => {
+            const df = control(field)?.df;
+            if (!df || !base[field]) return;
+            // The safe catalog is server-owned; additionally preserve native
+            // metadata locks and structural applicability in every context.
+            if (rule.label) property(field, 'label', rule.label);
+            if (!base[field].read_only) {
+                if (rule.mode === 'Hidden' && hidden.has(field)) property(field, 'hidden', true);
+                if (rule.mode === 'Read Only') property(field, 'read_only', true);
+                if (rule.mode === 'Required' && !hidden.has(field)) property(field, 'reqd', true);
+                if (rule.mode === 'Optional' && !['unit_category', 'inventory_type', 'physical_unit_type', 'destination', 'unit_number', 'area_uom', 'delivery_date', 'owner_lead'].includes(field)) property(field, 'reqd', false);
+            }
+            if (df.hidden) property(field, 'reqd', false);
+        });
+        hidden.forEach((field) => property(field, 'reqd', false));
+        property('status', 'read_only', true);
+        displayPolicy();
         // Hiding never clears saved values, including historical Land links.
     }
     function query(field, callback) {
@@ -1049,6 +1166,8 @@ function bindUnitSelectors(form, ownerIntake = false) {
         const switched = previousType !== name;
         previousType = name;
         policy = null;
+        schema = null;
+        loadedKey = null;
         if (switched && Number(values().is_empty_land) === 1) {
             // A declaration concerns one type, never the next selection. Keep
             // original linked geography and building data, not a hidden waiver.
@@ -1056,13 +1175,31 @@ function bindUnitSelectors(form, ownerIntake = false) {
             if (!isCurrent() || version !== typeVersion || values().physical_unit_type !== name) return;
         }
         applyPolicy();
-        if (!name) return;
-        const result = await frappe.db.get_value('Real Estate Unit Type', name,
-            ['unit_category', 'is_active', 'is_land', 'can_exist_outside_compound', 'room_counts_applicable']);
-        if (!isCurrent() || version !== typeVersion || values().physical_unit_type !== name) return;
-        const type = result.message;
-        if (categoryAtStart !== categoryVersion && values().unit_category !== type?.unit_category) return;
-        if (!type || Number(type.is_active) !== 1) throw new Error(__('Choose an active Unit Type.'));
+        const key = schemaKey();
+        let result;
+        try { result = await fetchSchema(); }
+        catch (error) {
+            if (!isCurrent() || version !== typeVersion || schemaKey() !== key) return;
+            notifySchemaFailure();
+            throw new Error(failureMessage);
+        }
+        if (!isCurrent() || version !== typeVersion || schemaKey() !== key) return;
+        const incoming = result.message;
+        if (!incoming || typeof incoming.revision !== 'string' || !incoming.fields || !Array.isArray(incoming.type_settings)) {
+            notifySchemaFailure();
+            throw new Error(failureMessage);
+        }
+        const type = incoming.type_settings.find((item) => item.name === name);
+        if (name && categoryAtStart !== categoryVersion && values().unit_category !== type?.unit_category) return;
+        if (name && (!type || Number(type.is_active) !== 1)) {
+            notifySchemaFailure();
+            throw new Error(__('Choose an active Unit Type.'));
+        }
+        schema = incoming;
+        loadedKey = key;
+        schemaError = false;
+        if (form.set_intro) form.set_intro('');
+        if (!name) { applyPolicy(); return; }
         policy = {name, land: Number(type.is_land) === 1,
             standalone: Number(type.can_exist_outside_compound) === 1,
             rooms: Number(type.room_counts_applicable) === 1};
@@ -1072,6 +1209,7 @@ function bindUnitSelectors(form, ownerIntake = false) {
             finally { syncingCategory = false; }
         }
         if (!isCurrent() || version !== typeVersion || values().physical_unit_type !== name) return;
+        loadedKey = schemaKey();
         applyPolicy();
     }
     async function categoryChanged() {
@@ -1079,10 +1217,13 @@ function bindUnitSelectors(form, ownerIntake = false) {
         const version = ++categoryVersion;
         const category = values().unit_category;
         const name = values().physical_unit_type;
-        if (!name || !category) return;
-        const result = await frappe.db.get_value('Real Estate Unit Type', name, 'unit_category');
+        if (!name || !category) { await handlers.physical_unit_type(); return; }
+        const response = await fetchSchema();
         if (!isCurrent() || version !== categoryVersion || values().unit_category !== category || values().physical_unit_type !== name) return;
-        if (result.message && result.message.unit_category !== category) await form.set_value('physical_unit_type', null);
+        const type = response.message?.type_settings?.find((item) => item.name === name);
+        if (!type) { notifySchemaFailure(); throw new Error(failureMessage); }
+        if (type.unit_category !== category) await form.set_value('physical_unit_type', null);
+        else await handlers.physical_unit_type();
     }
     async function projectChanged() {
         // Only parent-field callbacks are suppressed during projections. A new
@@ -1104,6 +1245,7 @@ function bindUnitSelectors(form, ownerIntake = false) {
             property('destination', 'read_only', false);
             property('developer', 'read_only', false);
             await placesChanged();
+            applyPolicy();
             return;
         }
         previousProject = project;
@@ -1161,7 +1303,7 @@ function bindUnitSelectors(form, ownerIntake = false) {
         applyPolicy();
     }
     const handlers = Object.fromEntries(Object.entries({unit_category: categoryChanged, physical_unit_type: typeChanged,
-        destination: destinationChanged, developer: developerChanged, project: projectChanged, is_empty_land: applyPolicy})
+        destination: destinationChanged, developer: developerChanged, project: projectChanged, is_empty_land: applyPolicy, inventory_type: typeChanged})
         .map(([field, handler]) => [field, tracked(handler)]));
     handlers.prepareSubmit = async () => {
         // Wait for dependency edits, then recheck the latest master, not the
@@ -1169,18 +1311,32 @@ function bindUnitSelectors(form, ownerIntake = false) {
         while (pending.size) await Promise.all([...pending]);
         await handlers.physical_unit_type();
         while (pending.size) await Promise.all([...pending]);
-        if (!isCurrent() || (values().physical_unit_type && (!policy || policy.name !== values().physical_unit_type))) {
+        if (!isCurrent() || schemaError || loadedKey !== schemaKey() || (values().physical_unit_type && (!policy || policy.name !== values().physical_unit_type))) {
             throw new Error(__('Property changed while loading. Review and submit again.'));
         }
         applyPolicy();
         const draft = {...values()};
         hiddenFields(draft).forEach((field) => delete draft[field]);
+        Object.entries(schema.fields).forEach(([field, rule]) => {
+            if (rule.mode !== 'Read Only' || !control(field) || base[field]?.read_only) return;
+            if (ownerIntake || (form.is_new && form.is_new())) delete draft[field];
+            else if (field in initialValues) {
+                draft[field] = initialValues[field];
+                form.doc[field] = initialValues[field];
+                if (form.refresh_field) form.refresh_field(field);
+            } else {
+                delete draft[field];
+                delete form.doc[field];
+            }
+        });
         return draft;
     };
     if (ownerIntake) {
         Object.entries(handlers).forEach(([field, handler]) => { if (control(field)) control(field).df.onchange = handler; });
     }
     handlers.isCurrent = isCurrent;
+    handlers.applyPolicy = applyPolicy;
+    handlers.retry = handlers.physical_unit_type;
     form._unitSelectors = handlers;
     void handlers.physical_unit_type().catch(() => {});
     void tracked(placesChanged)().catch(() => {});
@@ -1191,7 +1347,7 @@ function bindUnitSelectors(form, ownerIntake = false) {
     return handlers;
 }
 
-"""
+""".replace("__UNIT_PROPERTY_COLUMNS__", json.dumps([UNIT_CRITERIA_FIELDS, UNIT_DIMENSION_FIELDS, UNIT_SPEC_FIELDS]))
 
 
 REAL_ESTATE_UNIT_DEFAULTS_SCRIPT = UNIT_DEPENDENT_SELECTORS_SCRIPT + r"""
@@ -1199,6 +1355,8 @@ frappe.ui.form.on('Real Estate Unit', {
     onload(frm) { bindUnitSelectors(frm); },
     refresh(frm) {
         if (!frm._unitSelectors?.isCurrent()) bindUnitSelectors(frm);
+        frm._unitSelectors?.applyPolicy();
+        if (frm.add_custom_button) frm.add_custom_button(__('Retry Field Settings'), () => frm._unitSelectors.retry());
         frm.set_df_property('status', 'read_only', 1);
         // Existing ownership is immutable; a first assignment remains possible.
         frm.set_df_property('owner_lead', 'read_only', !!(!frm.is_new() && frm.doc.owner_lead));
@@ -1228,6 +1386,8 @@ frappe.ui.form.on('Real Estate Unit', {
             }
         }).catch(() => { /* Readiness display must not block editing or saving. */ });
     },
+    onload_post_render(frm) { frm._unitSelectors?.applyPolicy(); },
+    inventory_type(frm) { return frm._unitSelectors.inventory_type(); },
     unit_category(frm) { return frm._unitSelectors.unit_category(); },
     physical_unit_type(frm) { return frm._unitSelectors.physical_unit_type(); },
     destination(frm) { return frm._unitSelectors.destination(); },
@@ -1303,13 +1463,17 @@ frappe.ui.form.on('CRM Lead', {
                 let submitting = false;
                 const dialog = new frappe.ui.Dialog({
                     title: __('Add Owner Property'), size: 'extra-large', fields,
+                    secondary_action_label: __('Retry Field Settings'),
+                    secondary_action: () => dialog._unitSelectors.retry(),
                     primary_action_label: __('Create Property'),
                     async primary_action(values) {
                         if (submitting) return;
                         submitting = true;
                         dialog.get_primary_btn().prop('disabled', true);
                         try {
+                            if (!currentLead()) throw new Error(__('Owner changed. Reopen Add Property.'));
                             values = await dialog._unitSelectors.prepareSubmit();
+                            if (!currentLead()) throw new Error(__('Owner changed. Reopen Add Property.'));
                             const unitData = {};
                             fields.forEach((field) => {
                                 const key = field.fieldname;
@@ -1340,6 +1504,12 @@ frappe.ui.form.on('CRM Lead', {
                 });
                 dialog.show();
                 bindUnitSelectors(dialog, true);
+                // Frappe Dialog checks get_values() before primary_action. Rewire
+                // this one button so policy re-fetch happens before validation.
+                // The server is still the final authority for required fields.
+                const primary = dialog.get_primary_btn();
+                if (primary.off && primary.on) primary.off('click').on('click', () => dialog.primary_action(dialog.get_values(true)));
+
             });
         }, __('Actions'));
     },
@@ -1790,6 +1960,7 @@ def get_or_create_fields_layout(doctype, layout_type):
     doc.type = layout_type
     doc.layout = "[]"
     doc.insert(ignore_permissions=True)
+    doc._real_estate_layout_seed = True
     return doc
 
 
@@ -1807,6 +1978,73 @@ def find_layout_section(layout, section_name):
     return None
 
 
+# Canonical fingerprints of exact app-owned defaults from the October, early
+# December and December 29 releases, including retired-field-only repairs.
+# Unknown or manager-edited layouts are not inferred from field sets/names.
+KNOWN_REAL_ESTATE_LAYOUT_DEFAULTS = {'Property Developer-Quick Entry': ['1988aa661149ce948d885caba6737fee695bb14cbd0b8aefbbd16dab6f81a69a'],
+ 'Property Developer-Data Fields': ['1a5caf1a4fde89365b6589d64824484bc90d609c158fcae3007267f5081603aa'],
+ 'Real Estate Destination-Quick Entry': ['2f139caa27803cd563e886cf3b1dd67da297ee8dd89fdd6aed2f6db6ff23b9ed',
+                                         'f1b2aec1485100ac653f8e1490132adba7a1f7f49e62784b7f77857d7205df54'],
+ 'Real Estate Destination-Data Fields': ['4658b2a77a67dfcc86a5a396c5e6fd2ab2f54b734134df71fbe5ace8661ae755',
+                                         'c84583a86209b90591505e53ff783ff1545e1ff7d911e845506e174ab0ad1f74'],
+ 'Real Estate Project-Quick Entry': ['4fe1cb0c79a50a6578765add7cc0de29f65afd29fffa139a889047b97ce0773f'],
+ 'Real Estate Unit-Quick Entry': ['165c795fa3381cdeaea1ee7b995d1b8a37e463b72fcfc322ce34e43dedc9b6a6',
+                                  '7262019165f1483c942741003276608697d5a59f960019f5017d79f9aae48929',
+                                  'dcf044063d84591eb86ecad4e7a41cccae513be821b2911b7017bda0b5f6907f',
+                                  'e9d9b5d6a27e75bd8481e1b5d4f792028c1a1b09dd7710a6f7ae8d3a2929ff1a'],
+ 'Real Estate Unit-Side Panel': ['3f1191c5f5e2f3da5bedc975d411cfd760e5719da7a17925ae3826ea3846bd4f',
+                                 'b01a175e11e627dd639c1e833885b5b28f7fdd40432269b59783492158710de1',
+                                 'fcb0b3106f1b34fb0d86b7655b3a9200891234ee9c4c76f08faaac80c92d5d34'],
+ 'Real Estate Unit-Data Fields': ['0601d666357fc8e9f21b3c78b471705c54d6413b42ba6deca8a524070307d2a3',
+                                  '4361c4d25ba21f3d733c3f1527caff712586e2cfddc1c5d262546cd10e0fa338',
+                                  '9858875432559348c717c837632e23c4ecfc6ba9b3c1a68061ff6cdcebfa9844',
+                                  'f3502a2304a0bade14679ff54b171941f719173e31680b43220d8cffad8891c2'],
+ 'Real Estate Project-Side Panel': ['93c7d2648cf137aa6e0e91701217051aa4e7bb5579d6f0c2197f0769f4435554'],
+ 'Real Estate Project-Data Fields': ['75ee04a578eba5de7a83ada856e4c5e597c6c618c1620a7c8d1872041e595449'],
+ 'Real Estate Unit Type-Quick Entry': ['15dcd864e65ac072f8977f4a32af7a6e71ad8cc0e9170c242e22899b341a980b',
+                                       '31074686d4dd9487821075031282ca61aa600111f82327735d83d02af1c30218',
+                                       'eb1e857ab54ba714a6da7f6a497ce8731f3acbfaec51e394265a0bfde97e8d13'],
+ 'Real Estate Unit Type-Data Fields': ['0bb61a40df08197915d2daecb14d5dea1039f8f2782970e14ec1480632999f53',
+                                       '4ee62ca1ae792d8e14a2be1a70551940478f97dc71fba6fd7321484117fe3070',
+                                       '6b21be6a57163dca54b51c3331bf2ddee1efb37a0959a117600f215309c642ea'],
+ 'Real Estate Unit Category-Quick Entry': ['90f4b2876741be0dc660e2f28da98177fa09c8f7f29c21c76074dafc58d38f0c'],
+ 'Real Estate Unit Category-Data Fields': ['1002ae6c4d5d1321f45adb7078612b992d8b92fa68293ef993acb43d1b111d1e'],
+ 'Real Estate Amenity-Quick Entry': ['024dad8e26e88f64be9ab893f38f98cd8ca09972446bdf3345a1d79887b43184'],
+ 'Real Estate Amenity-Data Fields': ['997d8ea8e462a7001485d1bda4e38d7149b443854aca0405e22b4d48add4ed79']}
+
+KNOWN_REAL_ESTATE_VIEW_DEFAULTS = {'Property Developer': {'columns': ['86f3edbdadabf0aebcf3021ce674d968102f6cf97a4d1fcb0a632442cd300905'],
+                        'rows': ['6e85c02d96a79dd99015f877f94992ad69c60e1675617992bfc53635b09386e9']},
+ 'Real Estate Destination': {'columns': ['76a5584df9bda957f30ff4c33154b70e9525f795fc829b1a02d0639c83bc6071'],
+                             'rows': ['7439b24012d1b18ef326935f9fcdf99dbb0f2f9188ba7c7c82869f0c35576dc5']},
+ 'Real Estate Project': {'columns': ['8d80c842e312117730c43cd2d00e6c02b66769f0066542944846f2e2c0c5ed90'],
+                         'rows': ['c4e23acf456898d391ad3332b152dcd0d57418c2db2697e7655b26c59b4a484e']},
+ 'Real Estate Unit': {'columns': ['3a1348135b4d727df0b041454b61e9586ab80fbcb2205aca3508e2b5d2e4a99f',
+                                  '448c2a15de8bce01b4f67d08501fe57811be1f3eac8e1fa67fb8ed6a42630ca4',
+                                  'c793e28f81e17e3a595338644be9770281cea6cdf3433210079bd93933d14cc0'],
+                      'rows': ['ac20a2f8b8027e723d499b7763e58b1b0cf2d7a28caa2304090d7c729cd88f05',
+                               'c432fa5b031b70d8653d1334bf65161cf445fc606adeeb2da69c0eae35b35dc0',
+                               'fdb8d697e514a24816cb0b00dd6f69ed2e7da0ebba82f85e1fc66dab2db47dc0']},
+ 'Real Estate Unit Type': {'columns': ['6c9cc6b14a6dd0db2f6ee57618269d883cfccd3fc5b741a34f6a1f548ee305e2'],
+                           'rows': ['959eebefbf98e3a656e0741a64fb0a4a00186a3dbd2d4a2d7d222ce5e4a803d7']},
+ 'Real Estate Unit Category': {'columns': ['816310cd72fba31428898841efc4d9ee932e1d47202c9556ee3448ef059b6b66'],
+                               'rows': ['f4766346c46692f5b5d18e546067932a3b90776688c32864935533b2e42731da']},
+ 'Real Estate Amenity': {'columns': ['3a401e4501ff1750d7ec188f5619fca903e3ce7e233607fc47854b9187603763'],
+                         'rows': ['96317f1e1ce1ee7f466d8549e5b08b89a0c5df6b89386933424b7ed287cf1d24']}}
+
+
+def _default_fingerprint(value):
+    import hashlib
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+
+
+def _unmodified_json_default(value, known):
+    try:
+        parsed = json.loads(value) if isinstance(value, str) else value
+    except (TypeError, ValueError):
+        return False
+    return _default_fingerprint(parsed) in known
+
+
 def ensure_real_estate_layouts():
     for layout_name, settings in REAL_ESTATE_FIELD_LAYOUTS.items():
         doc = get_or_create_fields_layout(settings["doctype"], settings["type"])
@@ -1818,9 +2056,14 @@ def ensure_real_estate_layouts():
         if not isinstance(existing, list):
             frappe.log_error(title="Real estate layout needs review", message=f"{layout_name}: unknown saved format retained unchanged")
             continue
-        if existing != settings["layout"]:
-            doc.layout = json.dumps(settings["layout"])
-            doc.save(ignore_permissions=True)
+        if existing == settings["layout"]:
+            continue
+        if not getattr(doc, "_real_estate_layout_seed", False) and _default_fingerprint(existing) not in KNOWN_REAL_ESTATE_LAYOUT_DEFAULTS.get(layout_name, ()):
+            # Preserve changed labels, widths, order, collapsed sections, custom
+            # fields and deliberate empty layouts. Never treat names as ownership.
+            continue
+        doc.layout = json.dumps(settings["layout"])
+        doc.save(ignore_permissions=True)
 
 
 def ensure_real_estate_standard_views():
@@ -1828,34 +2071,36 @@ def ensure_real_estate_standard_views():
         return
 
     for settings in REAL_ESTATE_STANDARD_VIEWS:
-        filters = {
-            "dt": settings["dt"],
-            "type": "list",
-            "is_standard": 1,
-            "user": "",
-        }
-        if frappe.db.exists("CRM View Settings", filters):
+        filters = {"dt": settings["dt"], "type": "list", "is_standard": 1, "user": ""}
+        is_new = not frappe.db.exists("CRM View Settings", filters)
+        if not is_new:
             doc = frappe.get_doc("CRM View Settings", filters)
         else:
             doc = frappe.new_doc("CRM View Settings")
-            doc.dt = settings["dt"]
-            doc.type = "list"
-            doc.is_standard = 1
-            doc.user = ""
+            doc.dt, doc.type, doc.is_standard, doc.user = settings["dt"], "list", 1, ""
 
-        doc.label = settings["label"]
-        doc.route_name = settings["route_name"]
-        doc.icon = settings["icon"]
-        doc.public = 1
-        doc.pinned = 1
-        doc.columns = json.dumps(settings["columns"])
-        doc.rows = json.dumps(settings["rows"])
-        doc.order_by = "modified desc"
-        doc.is_default = 0
-
-        if doc.is_new():
+        changed = False
+        # Update only individual attributes still equal to an exact shipped
+        # default. Do not reset manager filters, visibility, pinning or sorting.
+        scalars = {"label": settings["label"], "route_name": settings["route_name"],
+                   "icon": settings["icon"], "public": 1, "pinned": 1,
+                   "order_by": "modified desc", "is_default": 0}
+        for field, default in scalars.items():
+            if is_new:
+                setattr(doc, field, default)
+                changed = True
+        known = KNOWN_REAL_ESTATE_VIEW_DEFAULTS.get(settings["dt"], {})
+        for field in ("columns", "rows"):
+            value = getattr(doc, field, None)
+            desired = settings[field]
+            if is_new or _unmodified_json_default(value, known.get(field, ())):
+                encoded = json.dumps(desired)
+                if not _unmodified_json_default(value, (_default_fingerprint(desired),)):
+                    setattr(doc, field, encoded)
+                    changed = True
+        if is_new:
             doc.insert(ignore_permissions=True)
-        else:
+        elif changed:
             doc.save(ignore_permissions=True)
 
 

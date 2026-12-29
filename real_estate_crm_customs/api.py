@@ -4226,7 +4226,8 @@ def submit_lead_action_bundle(lead, bundle, client_request_id=None):
             ),
         )
         _save_workflow_doc(lead_doc)
-        with interest_creation_context("workflow"):
+        from real_estate_crm_customs.interest_form_policy import interest_policy_source
+        with interest_creation_context("workflow"), interest_policy_source(matching_request):
             promoted_interest_names = _promote_applied_interest_rows(lead_doc, applied_interest)
         if matching_request:
             if not promoted_interest_names:

@@ -1,5 +1,8 @@
 %% Shared policy: preference_policy.py, inventory_readiness.py, api.py and reverse_matching.py.
 flowchart TD
+    CONFIG["Interest policy: shared Buyer and picker controls"] -->|"Labels, visibility, order. Search may be partial."| IN
+    CONFIG -->|"Required answers on final save only"| GUARD["Lead Interest validation"]
+
     IN["Exact scoped Interest snapshot or guided draft overrides"] --> V["Normalize linked type/place alternatives; validate relations and access"]
     V --> H["Hard gates: commercial readiness, deal/origin, allowed alternatives, beds and Required Nanny"]
     H --> GEO["Domestic scope Resale / Primary / Both; Rent is Resale only<br/>International Real Estate needs exact verified Country"]

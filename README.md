@@ -1,5 +1,7 @@
 # CRM Real Estate Customs
 
+**Manager setup:** [Configure popup fields by Unit Type](docs/CRM_CONTROL_PANEL.md) for Unit, Owner Add Property, Buyer Interest and Smart Match. Includes examples, inheritance, rollback and an [editable workflow](docs/diagrams/popup_policy.mmd).
+
 A Frappe custom app that turns **Frappe CRM** into a CRM for a real-estate brokerage and for developer (primary) sales. It runs on **Frappe Framework v16** and **Frappe Cloud**, alongside the CRM fork [`Cloudy-Z/crm-Real-State`](https://github.com/Cloudy-Z/crm-Real-State) (branch `develop`), which provides the `/crm` portal UI.
 
 This app owns the data model, business rules, workflow engine, Smart Match, migrations, Desk scripts and portal layouts. The CRM fork owns the Vue screens.

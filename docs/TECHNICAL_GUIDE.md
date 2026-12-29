@@ -8,6 +8,14 @@ The [December contract](proposals/2026-12-buyer-unit-intake/README.md), [editabl
 
 ---
 
+## Form configuration and runtime policy
+
+Use the [manager guide](CRM_CONTROL_PANEL.md) and [editable policy flow](diagrams/popup_policy.mmd) for examples and permissions. The default form descriptions below apply when no override is active. The Vue editor obtains its field catalog from `form_policy.get_configuration`. A permission-checked runtime lookup combines type metadata and field overrides, with cached site settings and bulk reads for selected masters. Permissions and selected master rows are never cached as an unrestricted global response.
+
+The manager API locks the settings record, checks `expected_revision`, validates the complete rule list, stores a previous snapshot and invalidates the document cache. The standard app sync installs the non-importable **Real Estate CRM Settings** Single on upgrades and new sites. No manual start-up SQL or resaving each type is required. `install.py` preserves custom master layouts and list preferences when upgrading recognized shipped defaults. Native Desk reorders within the actual section and available columns; it cannot create missing columns or cross native tabs. Review a customized layout before making a removed input mandatory.
+
+Unit/Owner validation runs on the actual Unit, including Data Import. Only the server's guided intake context gets the Owner overlay. Existing evidence, counter and workflow operations do not reopen intake. `interest_form_policy.py` validates normalized property requirements. New hidden values are refused; untouched historical facts stay stored. This does not change scoring, document publication gates, legal requirements, or the financial engine.
+
 ## Contents
 
 1. [Purpose and scope](#1-purpose-and-scope)

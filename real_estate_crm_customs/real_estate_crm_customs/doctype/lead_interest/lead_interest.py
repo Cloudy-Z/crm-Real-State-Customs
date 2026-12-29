@@ -240,6 +240,12 @@ class LeadInterest(Document):
                     self.set(field, snapshot.get(field))
         except RequirementError as exc:
             frappe.throw(str(exc), frappe.ValidationError)
+        if not migration:
+            from real_estate_crm_customs.interest_form_policy import validate_interest_form_policy
+            try:
+                validate_interest_form_policy(self, self.get_doc_before_save() if not self.is_new() else None)
+            except RequirementError as exc:
+                frappe.throw(str(exc), frappe.ValidationError)
         if self.record_type == "Inventory Unit" and not self.is_new() and any(
             self.has_value_changed(field) for field in ("type_choices", "place_choices", "requested_min_beds",
                 "requested_min_beds_set", "requested_nanny", "international_country", "international_type")

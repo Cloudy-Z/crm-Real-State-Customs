@@ -6,6 +6,12 @@ The human-readable explanation of the same system is in [`docs/TECHNICAL_GUIDE.m
 
 > Snapshot: December implementation, reviewed 29 December 2026, backend `main` and portal `develop`. Actual commands, counts, site migrations and deployments belong in [release validation](docs/RELEASE_VALIDATION.md). If code and docs disagree, inspect the code and update the affected contract together.
 
+### 29 December: manager-configured popups
+
+Read the [Control Panel operator and API guide](docs/CRM_CONTROL_PANEL.md) first. The sections below describe the **baseline**, not a second source of mandatory, order or label rules. Managers edit a safe catalog in CRM Settings or from a saved Unit Type. Never add a per-type switch by translated name, expose a script editor, write settings directly, or reset manager layouts on migration. One published revision is shared across users. Scope order is Global → Category → Type, general then exact inventory, Unit then Owner at each level. Interest is a separate shared context for discovery, requirement edit and Smart Match. Require agreement across alternative types before hiding or requiring a shared criterion.
+
+`form_policy.py` owns the catalog, whitelisted reads, preview, locked publication, restore, master guards and Unit validation. The **Real Estate CRM Settings** Single is manager-readable, change-tracked and non-importable. Use the trusted `owner_intake` operation, not a payload flag. `interest_form_policy.py` guards the canonical requirement snapshot, not searches. Preserve existing pricing, status, permission and private evidence controls. Re-run settings and Desk tests, fresh installation and repeated migrations with manager changes.
+
 ### 29 December: physical intake and document checks
 
 Keep Buyer’s ten ordered criteria separate from the three physical columns. The first ends with contract Unit Number, the second groups floors and areas, and the third ends with workflow-controlled Availability (omit this in Owner intake). Derive Fast Selling badges and count from readable Units only. Never create a competing Lead field.
@@ -280,7 +286,7 @@ yarn build          # vite build --base=/assets/crm/frontend/ && copy-html-entry
 git checkout -- auto-imports.d.ts components.d.ts   # if only regenerated
 ```
 
-See [release validation](docs/RELEASE_VALIDATION.md) for actual December results; command examples are not pass claims. There is no local bench or site database in the agent sandbox. Real migrations happen only on Frappe Cloud, so tests must emulate lifecycle order, historical data, and Frappe parsing rules.
+See [release validation](docs/RELEASE_VALIDATION.md) for actual December results; command examples are not pass claims. Use a disposable v16 bench for actual migrations and ORM checks; pure tests alone do not certify a Cloud deployment.
 
 ## 9. Deployment
 

@@ -7,6 +7,12 @@ flowchart LR
     subgraph Site["Frappe v16 site"]
         CRM["CRM app: Leads, views and imports"]
         subgraph Custom["real_estate_crm_customs; backend main"]
+            POLICY["form_policy.py: safe catalog and cached rules by Unit Type"]
+            CFG["Real Estate CRM Settings: manager revision, previous snapshot"] --> POLICY
+            Portal -->|"Manager edits and agent schema reads"| POLICY
+            Desk --> POLICY
+            POLICY -->|"Unit and Interest save guards"| API
+
             API["api.py: scoped actions, Smart Match and final guards"]
             IW["interest_workflow.py: Buyer lifecycle, locks, closing and rollup"]
             OW["owner_workflow.py: intake, price follow-up, approval and verification"]

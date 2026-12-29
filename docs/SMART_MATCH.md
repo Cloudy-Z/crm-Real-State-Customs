@@ -6,6 +6,12 @@ Matching produces internal search results or suggestions. It does not link a Uni
 
 The custom app owns the rules. The CRM portal collects the criteria and shows the results. The source links below point to both implementations and their tests.
 
+## How the popup configuration affects search
+
+The [Real Estate Control Panel](CRM_CONTROL_PANEL.md) supplies one **Interest** policy for discovery, Requested edit and the Smart Match picker. `buyerCriteria.js` builds type, broad-category and inventory arguments. `BuyerRequirementCriteria.vue` applies the resolved labels, order and visibility. A required field blocks an incomplete final request, not a search. `interest_form_policy.py` checks saves after relation normalization. The search and reverse-ranking functions still use actual criteria, not labels or layout positions.
+
+If Apartment requires minimum beds but Land hides the field, selecting both makes the shared field optional. A minimum entered anyway still applies to all candidates. Split the request when the minimum should apply to apartments alone. Hiding a previously saved criterion does not delete it, relax matching, recalculate offers or rewrite active suggestions.
+
 ## Where the behavior lives
 
 The forward entry point is [`api.get_smart_matched_units`](../real_estate_crm_customs/api.py#L1683). It builds a requirement profile, calls [`get_available_units_for_selection`](../real_estate_crm_customs/api.py#L1182), and ranks eligible candidates with [`_score_property_match`](../real_estate_crm_customs/api.py#L1580). [`_effective_unit_price`](../real_estate_crm_customs/api.py#L1143) defines the comparable sale or rental amount.

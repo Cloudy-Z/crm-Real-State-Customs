@@ -2,6 +2,15 @@
 
 Run these cases against the [current December contract](README.md), on a fresh v16 site and an upgraded October-site copy. Record backend/portal SHAs, site version, role, expected result and observed result in [release validation](../../RELEASE_VALIDATION.md). Unchecked cases are required acceptance work, not successful test claims. Use an ordinary agent, a manager and permission-restricted users.
 
+## Control Panel and shared forms
+
+- [ ] As Sales Manager open Settings → Customization → Real Estate Control Panel and the saved Unit Type shortcut. Confirm both open the same editor and the shortcut preselects the type. Check a Sales User cannot preview, publish or restore rules.
+- [ ] Preview Required Land Area with a new label and order. Verify other sessions still see the previous configuration until activation. On publish, reopen the popup and attempt a missing, zero and positive area through the portal, Desk and an import.
+- [ ] Override only Owner to Optional. Check Resale and Owner stay locked, Availability stays absent and unpriced intake schedules collection. Confirm an ordinary Unit cannot use an Owner override via a request flag.
+- [ ] Make Buyer beds Required on Apartment and Hidden on Residential Land. Check mixed types, a broad category, Rent and Both. Verify search works before final submission, hidden drafts are not submitted and saved filters survive an edit. Confirm Next Action does not block earlier fields.
+- [ ] Change type rapidly during loading. Simulate a failed lookup, retry, check stale responses, and reopen a historical record with values now hidden. Test mobile widths and a manager-modified layout with a missing column.
+- [ ] Review a copy to a second type. Test a stale revision from another manager, restore the prior snapshot and repeat migration twice with a changed list and layout. Check API denial for unknown fields, invalid labels and direct settings writes.
+
 ## Buyer criteria and guided actions
 
 - [ ] Investor is Buyer-only; Fast Selling is Unit-only. Neither changes role, status, priority or score. No Seller role or Owner Fast Selling input appears. Check the Owner count with one flagged Unit and one unflagged Unit, then remove read access to the flagged Unit.

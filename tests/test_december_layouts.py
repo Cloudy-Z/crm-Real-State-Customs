@@ -238,29 +238,40 @@ class DecemberLayoutTests(unittest.TestCase):
         self.assertEqual(setters[("Real Estate Unit", "status", "read_only")], ("1", "Check"))
         self.assertEqual(setters[("Real Estate Unit", "listing_purpose", "hidden")], ("1", "Check"))
 
-    def test_standard_layout_migration_replaces_old_columns_once_and_skips_bad_json(self):
+    def test_standard_layout_migration_preserves_manager_changes_and_skips_bad_json(self):
         writes, logs = [], []
         class Layout:
             def __init__(self, name, layout):
                 self.name, self.layout = name, layout
             def save(self, **kwargs):
                 writes.append((self.name, json.loads(self.layout)))
-        data = {name: Layout(name, json.dumps([{"name": "legacy", "columns": [{"fields": ["unit_number", "listing_purpose"]}]}])) for name in self.ns["REAL_ESTATE_FIELD_LAYOUTS"]}
+        history = json.loads((ROOT / "tests/fixtures/real_estate_default_history.json").read_text())
+        data = {name: Layout(name, json.dumps(settings["layout"])) for name, settings in self.ns["REAL_ESTATE_FIELD_LAYOUTS"].items()}
+        for kind in ("Quick Entry", "Data Fields"):
+            name = f"Real Estate Unit-{kind}"
+            data[name].layout = json.dumps(history["134448f"]["layouts"][name]["layout"])
+        edited = "Real Estate Unit-Side Panel"
+        manager = json.loads(data[edited].layout)
+        manager[0]["label"] = "Manager's summary"
+        manager[0]["columns"][0]["fields"].reverse()
+        data[edited].layout = json.dumps(manager)
+        empty = "Real Estate Destination-Quick Entry"
+        data[empty].layout = "[]"  # Deliberate manager empty layout.
         malformed = "Real Estate Amenity-Data Fields"
         data[malformed].layout = "{broken"
         self.ns["get_or_create_fields_layout"] = lambda dt, kind: data[f"{dt}-{kind}"]
         self.ns["frappe"] = types.SimpleNamespace(log_error=lambda **kwargs: logs.append(kwargs))
         self.ns["ensure_real_estate_layouts"]()
-        count = len(writes)
-        self.assertEqual(count, len(data) - 1)
+        self.assertEqual(len(writes), 2)
         self.ns["ensure_real_estate_layouts"]()
-        self.assertEqual(len(writes), count)
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(json.loads(data[edited].layout), manager)
+        self.assertEqual(data[empty].layout, "[]")
         self.assertEqual(data[malformed].layout, "{broken")
         self.assertTrue(logs)
         for kind in ("Quick Entry", "Data Fields"):
-            layout = json.loads(data[f"Real Estate Unit-{kind}"].layout)
-            self.assertEqual(layout, self.ns["REAL_ESTATE_FIELD_LAYOUTS"][f"Real Estate Unit-{kind}"]["layout"])
-            self.assertNotIn("listing_purpose", flatten(layout))
+            name = f"Real Estate Unit-{kind}"
+            self.assertEqual(json.loads(data[name].layout), self.ns["REAL_ESTATE_FIELD_LAYOUTS"][name]["layout"])
 
     def test_desk_async_races_saved_land_links_and_new_draft_sanitizing(self):
         schema = json.loads((ROOT / "real_estate_crm_customs/real_estate_crm_customs/doctype/real_estate_unit/real_estate_unit.json").read_text())
@@ -278,7 +289,13 @@ const waiting=[];
 let deferred=false;
 const tick=()=>new Promise(setImmediate);
 global.__=s=>s;
+const schema=(name)=>({revision:'test-r1',fields:{},type_settings:name&&types[name]?[{name,...types[name]}]:[]});
 global.frappe={ui:{form:{on(dt,handlers){events=handlers;}}},
+  call({args}){
+    const name=args.unit_types[0];
+    if(deferred) return new Promise(resolve=>waiting.push({name,resolve:(result)=>resolve({message:{revision:'test-r1',fields:{},type_settings:result.message?[{name,...result.message}]:[]}})}));
+    return Promise.resolve({message:schema(name)});
+  },
   db:{get_value(dt,name,fields){
     if(deferred) return new Promise(resolve=>waiting.push({dt,name,fields,resolve}));
     return Promise.resolve({message:dt==='Real Estate Unit Type'?types[name]:projects[name]});
@@ -336,7 +353,8 @@ function makeForm(doc,isNew=false){
   const delayed=f.set_value('physical_unit_type','Apartment');await tick();
   const category=f.set_value('unit_category','Education');await tick();
   waiting[0].resolve({message:types.Apartment});await delayed;
-  waiting[1].resolve({message:types.Apartment});await category;
+  waiting[1].resolve({message:types.Apartment});await tick();
+  waiting[2].resolve({message:null});await category;
   assert.equal(f.doc.unit_category,'Education');assert.equal(f.doc.physical_unit_type,null);
   waiting.length=0;
 
@@ -415,7 +433,15 @@ global.frappe = {
     async get_list(dt,args){return Object.entries(projects).filter(([n,row])=>row.destination===args.filters.destination).map(([name,row])=>({name,...row}));},
     async get_value(dt,name,fields){return {message:dt==='Real Estate Unit Type'?types[name]:projects[name]};}
   },
-  async call(args){calls.push(args);return {message:args.method.endsWith('get_owner_workflow_context')?context:{}};}
+  async call(args){
+    calls.push(args);
+    if(args.method.endsWith('get_form_schema')) {
+      assert.equal(args.args.context,'Owner');assert.equal(args.args.inventory_type,'Resale');
+      const name=args.args.unit_types[0];
+      return {message:{revision:'test-r1',fields:{},type_settings:name?[{name,...types[name]}]:[]}};
+    }
+    return {message:args.method.endsWith('get_owner_workflow_context')?context:{}};
+  }
 };
 const frm={doc:{name:'OWNER-1',party_type:'Owner'},is_new:()=>false,add_custom_button(label,fn){this.button=fn;},async reload_doc(){reloaded++;}};
 """
@@ -425,9 +451,9 @@ const frm={doc:{name:'OWNER-1',party_type:'Owner'},is_new:()=>false,add_custom_b
   await frm.button();
   const d=dialogs[0];
   assert(d);
-  assert.equal(d.fields_dict.owner_lead.df.read_only,1);
+  assert.equal(!!d.fields_dict.owner_lead.df.read_only,true);
   assert.equal(d.values.owner_lead,'OWNER-1');
-  assert.equal(d.fields_dict.inventory_type.df.read_only,1);
+  assert.equal(!!d.fields_dict.inventory_type.df.read_only,true);
   assert.equal(d.fields_dict.unit_number.df.label,'Unit Number');
   const sectionFields=[];let section;
   d.config.fields.forEach(df=>{
@@ -498,11 +524,11 @@ const frm={doc:{name:'OWNER-1',party_type:'Owner'},is_new:()=>false,add_custom_b
   await d.config.primary_action(d.values);
   assert.equal(calls.filter(c=>c.method.endsWith('submit_owner_action'))[1].args.client_request_id,'stable-request');
   // Submit must wait for pending master policy and filter the latest type.
-  const getValue=frappe.db.get_value;
+  const getSchema=frappe.call;
   let resolveType;
-  frappe.db.get_value=(dt,name,fields)=>{
-    if(dt==='Real Estate Unit Type' && !resolveType) return new Promise(resolve=>{resolveType=resolve;});
-    return getValue(dt,name,fields);
+  frappe.call=args=>{
+    if(args.method.endsWith('get_form_schema') && !resolveType) return new Promise(resolve=>{resolveType=result=>resolve({message:{revision:'test-r1',fields:{},type_settings:[{name:args.args.unit_types[0],...result.message}]}});});
+    return getSchema(args);
   };
   const typeChange=d.set_value('physical_unit_type','Apartment');
   await new Promise(setImmediate);
@@ -514,7 +540,33 @@ const frm={doc:{name:'OWNER-1',party_type:'Owner'},is_new:()=>false,add_custom_b
   const last=calls.filter(c=>c.method.endsWith('submit_owner_action')).at(-1);
   assert.equal(last.args.payload.unit_data.physical_unit_type,'Apartment');
   assert(!('is_empty_land' in last.args.payload.unit_data));
-  frappe.db.get_value=getValue;
+  frappe.call=getSchema;
+  // Manager policy applies to the same live Owner controls, not a rebuilt form.
+  const ownerCall=frappe.call;
+  let ownerRules={roof_area:{mode:'Hidden'},floor:{mode:'Required',label:'Storey'},fast_selling:{mode:'Read Only'}};
+  frappe.call=async args=>{
+    if(args.method.endsWith('get_form_schema')) {
+      assert.equal(args.args.context,'Owner');assert.equal(args.args.inventory_type,'Resale');
+      return {message:{revision:'owner-policy',fields:ownerRules,type_settings:[{name:args.args.unit_types[0],...types[args.args.unit_types[0]]}]}};
+    }
+    return ownerCall(args);
+  };
+  const preservedNumber=d.values.unit_number;
+  await d._unitSelectors.retry();
+  assert.equal(d.fields_dict.roof_area.df.hidden,true);
+  assert.equal(d.fields_dict.roof_area.df.reqd,false);
+  assert.equal(d.fields_dict.floor.df.reqd,true);
+  assert.equal(d.fields_dict.floor.df.label,'Storey');
+  d.values.roof_area=18;d.values.fast_selling=1;
+  const ownerDraft=await d._unitSelectors.prepareSubmit();
+  assert(!('roof_area' in ownerDraft));assert(!('fast_selling' in ownerDraft));
+  assert.equal(d.values.unit_number,preservedNumber);
+  ownerRules={floor:{mode:'Optional'}};
+  await d._unitSelectors.prepareSubmit();
+  assert.equal(d.fields_dict.roof_area.df.hidden,false);
+  assert.equal(d.fields_dict.floor.df.reqd,false);
+  assert.equal(d.fields_dict.floor.df.label,fieldMetadata.floor.label);
+  frappe.call=ownerCall;
   context={current_action:{name:'CALL-1',action_type:'Call',purpose:'Initial Qualification'}};
   await frm.button();assert.equal(dialogs.length,1);
   const call=frappe.call;let resolveContext;
@@ -539,7 +591,7 @@ const frm={doc:{name:'OWNER-1',party_type:'Owner'},is_new:()=>false,add_custom_b
 const assert=require('node:assert/strict');
 let handlers;const pending=[];const indicators=[];
 global.__=s=>s;
-global.frappe={ui:{form:{on(dt,event){handlers=event;}}},call(){return new Promise(resolve=>pending.push(resolve));}};
+global.frappe={ui:{form:{on(dt,event){handlers=event;}}},call(args){if(args.method.endsWith('get_form_schema'))return Promise.resolve({message:{revision:'test',fields:{},type_settings:[]}});return new Promise(resolve=>pending.push(resolve));}};
 const frm={doc:{name:'U1',modified:'1',owner_lead:'OWNER'},is_new:()=>false,is_dirty:()=>false,set_df_property(){},dashboard:{add_indicator(label,color){const i={label,color,attr(key,value){this[key]=value;},remove(){this.removed=true;}};indicators.push(i);return i;}}};
 """
         checks = r"""

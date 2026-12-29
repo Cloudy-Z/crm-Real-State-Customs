@@ -102,3 +102,9 @@ def unit_mutation_context(operation="closing"):
 
 def unit_mutation_active():
     return bool(_stack(_UNIT_MUTATION_STACK_FLAG))
+
+
+def unit_mutation_mode():
+    """Only the guided Owner creation service can opt into the intake policy."""
+    stack = _stack(_UNIT_MUTATION_STACK_FLAG)
+    return stack[-1] if stack else None

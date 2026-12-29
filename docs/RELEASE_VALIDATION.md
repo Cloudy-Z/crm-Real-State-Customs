@@ -1,8 +1,22 @@
 # December Buyer and Unit release: validation and rollout
 
-The December changes passed a clean install and two consecutive migrations on a disposable Frappe **16.65.0** site. They have not been deployed to the live Frappe Cloud site. The release adds internal inventory and matching only. No public website, publishing endpoint, automatic offer or customer message was added.
+The December changes passed a clean install and repeated migrations on disposable Frappe **16.65.0** sites. They have not been deployed to the live Frappe Cloud site. No public property website, listing publication endpoint, automatic offer or customer message was added.
 
-## What was verified on 29 December 2026
+## 29 December 2026: manager-configured forms
+
+The [Control Panel](CRM_CONTROL_PANEL.md) follows backend `9b4211b` and portal `1deb274`. The tests below are for this change, not the earlier physical intake release. QA used Frappe 16.65.0, MariaDB 11.8.10 and a separate CRM portal build in a bench-shaped workspace.
+
+| Check | Observed result |
+| --- | --- |
+| Server and schema | 287 Python tests passed. Compilation and 26 strict JSON reads passed, including the historical layout fixture. Real schema validation covered 25 installed custom DocTypes, including the settings Single, with no missing links or layout errors. |
+| Portal | 253 tests across 19 files passed, plus two isolated mounted tests using actual Frappe UI controls and mocked transport (`yarn test:run --config tests/realEstateControlPanel.vitest.config.js`). ESLint: no errors and three existing multiple-component warnings in `LeadUnifiedActionDialog.vue`. Production assets and CRM entry built. Existing Workbox glob warning remains; offline operation is not certified. |
+| Installation and persistence | Installed CRM and the custom app on a new site and migrated an existing one repeatedly. A published Arabic field label, revision, custom property section, reordered fields and changed standard list label/sort survived two consecutive migrations. Restored the disposable baseline afterward. |
+| Live ORM and permissions on both disposable sites | 26 configuration, role and physical intake checks per site included preview, Sales Manager activation, Sales User restrictions, stale revision rejection, restore, change tracking, hidden values, unpriced intake and Owner exceptions. Eight additional Buyer/API checks per site exercised real Frappe POST dispatch, Required and Hidden criteria, saved historical constraints, Smart Match and rejected GET writes. A category-wide preview with a type exception resolved Optional without returning unselected types. |
+| Regression checks | 19 land, evidence and Owner scenarios passed on each site. The upgraded site also passed 7 ORM, 17 guided Owner and 40 forward/reverse matching and permission checks. Four editable Mermaid sources rendered. |
+
+**Before enabling on a live site:** migrate the backend first, deploy the portal second and reload cached assets. Run the [manager and agent acceptance checklist](proposals/2026-12-buyer-unit-intake/acceptance.md) on your actual layouts and devices. Mounted component tests and ORM tests are not an end-to-end browser session on Frappe Cloud. This release does not change matching weights, price formulas or commercial approval gates.
+
+## 29 December 2026: earlier physical intake release
 
 This revision changes Unit and Add Property intake, not the Buyer criteria sequence. It implements the [impact review and document rules](proposals/2026-12-buyer-unit-intake/README.md) on top of backend `134448f` and portal `cf31c63`. The checks below used disposable sites, not production records.
 
