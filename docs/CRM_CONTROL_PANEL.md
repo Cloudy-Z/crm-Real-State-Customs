@@ -1,5 +1,21 @@
 # Configure popup fields by Unit Type
 
+> **Enhanced pre-release:** See the [paired-branch guide and acceptance checklist](ENHANCED_PRE_RELEASE.md) for current workflows and upgrade precautions. Earlier release notes are historical.
+
+## Market and listing rules
+
+Expand this panel in the manager editor. It shares the layout revision, review, discard and restore commands. It does not change existing signed contracts. Open forms again after publishing.
+
+| Key | Default | Options and effect |
+|---|---|---|
+| `buy_scope` | `Both` | New domestic purchases: Primary and Resale together, or a manager default of Primary or Resale. Not a compulsory agent choice. |
+| `resale_rent` | `true` | Disable new rental matching and new rental listings without rewriting leases. |
+| `independent_pricing` | `true` | Allow one approved side of a dual listing when shared evidence is verified. False requires both. |
+| `handover_mode` | `Confirmed` | Manager-confirmed actual handover. Calendar opts into automatic readiness by month. |
+| `evidence_review` | `Agent` | Agent or Manager. Manager restricts verification to managers. |
+
+`get_configuration` and `get_form_schema` return `market`. `market_policy.get_market_rules` exposes the same small settings object to authorized users. `save_configuration` accepts `market` with `rules` and `expected_revision`; omitting `market` preserves the current policy. The Single stores `market_rules` and `previous_market_rules`.
+
 A Sales Manager, System Manager or Administrator can change the questions agents see without editing code. Open **CRM → Settings → Customization → Real Estate Control Panel**. To start with a specific type, open a saved **Unit Type → Configure popup fields**. An ordinary Sales User can use the resulting forms but cannot edit or preview configuration.
 
 ## Try it with Residential Land
@@ -40,6 +56,6 @@ The [editable flow](diagrams/popup_policy.mmd) connects the [resolver and manage
 
 `real_estate_crm_customs.form_policy.get_form_schema` takes `context`, `unit_types`, `unit_categories` and `inventory_type`. It returns `revision`, effective `fields` and readable active `type_settings`. Supply explicit type names and only genuinely broad categories for Interest. A trusted controller calls `resolve` using actual stored or validated inputs. Never accept a client-supplied policy, Owner authorization flag, or validation exemption. A new consumer should reuse the existing Vue helper and controller policy rather than maintain a second set of type names.
 
-`get_configuration` supplies the safe catalog and published rules. Manager-only `preview_rules` resolves a draft without saving. `save_configuration` and `restore_configuration` require POST and the expected revision. The app locks the current revision, checks the catalog and target references, saves the previous snapshot and clears the document cache. The non-importable **Real Estate CRM Settings** Single uses Frappe change tracking. It contains `revision`, `form_rules` and `previous_rules`. No configuration means the original layouts and domain protections. Do not paste scripts into settings or use SQL to set the fields.
+`get_configuration` supplies the safe catalog and published rules. Manager-only `preview_rules` resolves a draft without saving. `save_configuration` and `restore_configuration` require POST and the expected revision. The app locks the current revision, checks the catalog and target references, saves the previous snapshot and clears the document cache. The non-importable **Real Estate CRM Settings** Single uses Frappe change tracking. It contains `revision`, `form_rules`, `previous_rules`, `market_rules` and `previous_market_rules`. No configuration means the original layouts and domain protections. Do not paste scripts into settings or use SQL to set the fields.
 
 Deploy and migrate the custom app first, then deploy the CRM fork and refresh portal assets. The first installation needs both releases. Later rule changes need no build or migration. Check the [acceptance cases](proposals/2026-12-buyer-unit-intake/acceptance.md) and [validation record](RELEASE_VALIDATION.md) before rollout.

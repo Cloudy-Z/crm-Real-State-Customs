@@ -4,6 +4,7 @@ flowchart TD
     P --> A{"Activate or restore with current revision?"}
     A -->|Stale or invalid| D
     A -->|Valid POST| S["Real Estate CRM Settings: current and previous snapshots, revision, audit"]
+    S --> MARKET["Market defaults: Buy scope, rental policy, independent pricing, evidence role, handover"]
     S --> R["Resolve each attribute: Global, Category, Type. General source then exact."]
     T["Readable active types and broad categories"] --> R
     R --> U["Unit: type flags and physical columns"]

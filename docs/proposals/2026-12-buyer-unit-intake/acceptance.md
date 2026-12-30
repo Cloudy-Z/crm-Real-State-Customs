@@ -1,5 +1,7 @@
 # December release acceptance checklist
 
+> **Enhanced pre-release:** See the [paired-branch guide and acceptance checklist](../../ENHANCED_PRE_RELEASE.md) for current workflows and upgrade precautions. Earlier release notes are historical.
+
 Run these cases against the [current December contract](README.md), on a fresh v16 site and an upgraded October-site copy. Record backend/portal SHAs, site version, role, expected result and observed result in [release validation](../../RELEASE_VALIDATION.md). Unchecked cases are required acceptance work, not successful test claims. Use an ordinary agent, a manager and permission-restricted users.
 
 ## Control Panel and shared forms

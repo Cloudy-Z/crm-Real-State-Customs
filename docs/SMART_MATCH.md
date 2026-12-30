@@ -1,5 +1,7 @@
 # Smart Match: Buyer requirements and internal Unit suggestions
 
+> **Enhanced pre-release:** See the [paired-branch guide and acceptance checklist](ENHANCED_PRE_RELEASE.md) for current workflows and upgrade precautions. Earlier release notes are historical.
+
 Smart Match ranks commercially ready inventory against a Buyer's requirements. Linked type and location choices, explicit minimum beds, and a required nanny room remain hard constraints in both Smart Match and Exact filters. Price, finishing, delivery, and unknown financing affect the Smart score; Exact filters add exclusions. Commercial readiness is independent of the optional private marketing packet.
 
 Matching produces internal search results or suggestions. It does not link a Unit, fulfill a request, send an offer, reserve inventory, create a follow-up action, or publish anything to a website. Those business changes require the agent's approved workflow submission.
@@ -14,11 +16,11 @@ If Apartment requires minimum beds but Land hides the field, selecting both make
 
 ## Where the behavior lives
 
-The forward entry point is [`api.get_smart_matched_units`](../real_estate_crm_customs/api.py#L1683). It builds a requirement profile, calls [`get_available_units_for_selection`](../real_estate_crm_customs/api.py#L1182), and ranks eligible candidates with [`_score_property_match`](../real_estate_crm_customs/api.py#L1580). [`_effective_unit_price`](../real_estate_crm_customs/api.py#L1143) defines the comparable sale or rental amount.
+The forward entry point is [`api.get_smart_matched_units`](../real_estate_crm_customs/api.py). It builds a requirement profile, calls [`get_available_units_for_selection`](../real_estate_crm_customs/api.py), and ranks eligible candidates with [`_score_property_match`](../real_estate_crm_customs/api.py). [`_effective_unit_price`](../real_estate_crm_customs/api.py) defines the comparable sale or rental amount.
 
 [`preference_policy.py`](../real_estate_crm_customs/preference_policy.py) owns linked-choice normalization and validation. Its `evaluate_candidate` function applies shared hard constraints. `match_profile` selects the matching alternative for scoring, and `score_candidate` delegates reverse ranking to the forward scorer. There is no separate reverse scoring formula.
 
-[`inventory_readiness.py`](../real_estate_crm_customs/inventory_readiness.py) separates `_commercial_missing` and `unit_is_inventory_ready` from `inventory_readiness`, which also reports private-packet completeness. [`reverse_matching.py`](../real_estate_crm_customs/reverse_matching.py) owns suggestion eligibility, events, durable repair, authorized reads, and dismissal. [`hooks.py`](../real_estate_crm_customs/hooks.py#L10) registers install/migrate initialization, document events, permissions, and the scheduler.
+[`inventory_readiness.py`](../real_estate_crm_customs/inventory_readiness.py) separates `_commercial_missing` and `unit_is_inventory_ready` from `inventory_readiness`, which also reports private-packet completeness. [`reverse_matching.py`](../real_estate_crm_customs/reverse_matching.py) owns suggestion eligibility, events, durable repair, authorized reads, and dismissal. [`hooks.py`](../real_estate_crm_customs/hooks.py) registers install/migrate initialization, document events, permissions, and the scheduler.
 
 The portal uses [`BuyerRequirementCriteria.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/components/BuyerRequirementCriteria.vue) for linked choices. [`LeadUnifiedActionDialog.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/components/LeadUnifiedActionDialog.vue) previews unsaved requirements and submits the final action bundle. [`UnitSelectionDialog.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/components/Modals/UnitSelectionDialog.vue) returns pending selections to its caller without writing Interests. [`BuyerRequirementEditDialog.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/components/Modals/BuyerRequirementEditDialog.vue) saves an unlocked request through the managed update API.
 
@@ -26,7 +28,7 @@ The portal uses [`BuyerRequirementCriteria.vue`](https://github.com/Cloudy-Z/crm
 
 ## Independent requests and linked alternatives
 
-Pass `interest` to match one saved `Lead Interest`. [`_lead_property_match_profile`](../real_estate_crm_customs/api.py#L1483) loads that exact snapshot. Missing values on it remain missing; they are not filled from another Interest, the Lead's current preferences, or a selected Unit's price. Lead defaults are used when there is no scoped Interest. Explicit preview arguments can adjust the working profile without saving it.
+Pass `interest` to match one saved `Lead Interest`. [`_lead_property_match_profile`](../real_estate_crm_customs/api.py) loads that exact snapshot. Missing values on it remain missing; they are not filled from another Interest, the Lead's current preferences, or a selected Unit's price. Lead defaults are used when there is no scoped Interest. Explicit preview arguments can adjust the working profile without saving it.
 
 The portal's `requestSnapshot` follows the same rule for persisted Interests. Its pending picker draft takes precedence over saved criteria, including explicit clears. Editing one request preserves its sibling requests and the Lead defaults.
 
@@ -71,7 +73,7 @@ Minimum beds is optional. Blank means no bedroom preference; `0` is an explicit 
 
 In Smart Match, a candidate can remain visible when its price is above budget, its finishing differs, or delivery is later than requested. Those facts change the score and comparison messages. Unknown payment-plan facts earn no affordability points. Smart Match does not relax linked type or place choices to find an approximate substitute.
 
-With `strict_filters: 1`, the API additionally filters by the requested finishing, price bounds, and latest delivery date. A specified maximum budget requires comparable currency. A specified down-payment or monthly-installment limit excludes every candidate while verified financing comparison is unavailable, including an explicit zero limit. The response labels this mode `Exact Filters` and returns `financing_available: false`.
+With `strict_filters: 1`, the API additionally filters by the requested finishing, price bounds, and latest delivery month. A specified maximum budget requires comparable currency. A specified down-payment or monthly-installment limit excludes every candidate while verified financing comparison is unavailable, including an explicit zero limit. The response labels this mode `Exact Filters` and returns `financing_available: false`.
 
 The shared `evaluate_candidate(..., strict=True)` also checks finishing and delivery. The public forward endpoint applies its extra strict gates in `get_smart_matched_units` and the inventory selector. Final inventory binding rechecks hard constraints and readiness; it does not convert a soft Smart budget or delivery preference into a guaranteed acceptance condition.
 
@@ -79,11 +81,11 @@ The manual search has no minimum score cutoff. It can return `Possible`, `Altern
 
 ## Scope, purchase, rent, and International requests
 
-[`requirement_policy.inventory_categories`](../real_estate_crm_customs/requirement_policy.py#L74) defines domestic purchase scopes: `Resale`, `Primary`, and `Both`. `Both` means Resale plus Primary; it never includes International inventory. Choosing Both changes search coverage, not the original request category. Matched inventory Interests record each selected Unit's actual origin.
+[`requirement_policy.inventory_categories`](../real_estate_crm_customs/requirement_policy.py) defines domestic purchase scopes: `Resale`, `Primary`, and `Both`. `Both` means Resale plus Primary; it never includes International inventory. Both is the new domestic purchase default. The request category is retained for compatibility. Matched inventory Interests record each selected Unit's actual origin.
 
-The portal's **Category** control selects `Buy` or `Rent`. Its **Inventory Type** control selects the origin. Rent is displayed as Rent but stored as `deal_type: "Rent"` with Resale inventory. Renting is supported for Resale or historical Brokerage Request requirements. Purchase-only amounts are cleared for Rent, and the main comparison uses `rent_budget`, the maximum monthly rent.
+The portal asks for Buy or Rent and defaults to the domestic market. A new domestic purchase searches both sources unless a manager changes the default. Preserve historical restrictions. For rentals, compare the monthly rent budget only against a confirmed monthly rate.
 
-Buy requires `For Sale` or `For Sale or Rent` inventory. Rent requires `For Rent` or `For Sale or Rent`, and always searches owner-listed Resale Units. Manual matching uses a positive monthly rent first. For daily-only rentals, `_effective_unit_price` uses daily rent multiplied by 30 and labels it `Daily Rent x 30`. Reverse suggestions require an actual positive monthly rental rate; they do not use that estimate.
+Buy requires `For Sale` or `For Sale or Rent` inventory. Rent requires `For Rent` or `For Sale or Rent`, and always searches owner-listed Resale Units. A daily-only rate is not a monthly quote. It gives no monthly affordability credit and is excluded from monthly reverse suggestions.
 
 International property matching requires `interest_category: "International"`, `international_type: "Real Estate"`, and a selected Country. It searches International inventory only. The Destination's stored Country must exactly match that Country; names are not used to infer geography. International Stocks, Charity Work, and other non-property requests do not search Units. Outsource requests do not match inventory.
 
@@ -103,7 +105,7 @@ The scoring dimensions are:
 - Price range or maximum total/monthly-rent budget: 30.
 - Down-payment limit: 12, with no earned points while financing is unknown.
 - Monthly-installment limit: 12, also with no earned points while financing is unknown.
-- Latest delivery date: 12.
+- Latest delivery month: 12.
 
 Beds and nanny are eligibility checks, not additional weighted dimensions. Inventory origin and transaction are gates, not scoring bonuses.
 
@@ -126,11 +128,11 @@ For a request that specifies only Destination, Unit Type, and maximum budget, th
 
 ## Money, unknown values, and installment tri-state
 
-[`requirement_snapshot` and `requirement_amount`](../real_estate_crm_customs/requirement_policy.py#L94) distinguish an absent budget from explicit zero. Each persisted amount has a corresponding `*_set` flag. A database Currency default of zero with a false presence flag means unspecified. A true flag with zero means a real zero ceiling. Values must be finite, non-negative monetary amounts; the normalizer rounds them to two decimal places.
+[`requirement_snapshot` and `requirement_amount`](../real_estate_crm_customs/requirement_policy.py) distinguish an absent budget from explicit zero. Each persisted amount has a corresponding `*_set` flag. A database Currency default of zero with a false presence flag means unspecified. A true flag with zero means a real zero ceiling. Values must be finite, non-negative monetary amounts; the normalizer rounds them to two decimal places.
 
 The comparable Buy amount is positive `total_selling_price`, then positive legacy `total_gross`, then positive legacy `price`. Commercial Buy readiness still requires `sale_price_set` and a positive `total_selling_price`; a legacy fallback alone does not make a Unit ready. [`set_financial_values`](../real_estate_crm_customs/real_estate_crm_customs/doctype/real_estate_unit/real_estate_unit.py) derives that total from sale inputs. Blank or database-default-zero inputs do not establish a free quote. Paid maintenance alone does not establish a sale price.
 
-[`calculate_unit_financials`](../real_estate_crm_customs/unit_financials.py#L45) calculates actual selling price from down payment plus Remaining, including already-paid maintenance only when selected. Remaining maintenance is not added to that selling price. These Unit calculations do not establish a verified Buyer financing plan. Smart Match currently leaves down-payment and monthly-installment comparison unknown even when a calculated Unit `down_payment` or a payment-sheet attachment exists.
+[`calculate_unit_financials`](../real_estate_crm_customs/unit_financials.py) calculates actual selling price from down payment plus Remaining, including already-paid maintenance only when selected. Remaining maintenance is not added to that selling price. These Unit calculations do not establish a verified Buyer financing plan. Smart Match currently leaves down-payment and monthly-installment comparison unknown even when a calculated Unit `down_payment` or a payment-sheet attachment exists.
 
 The Unit's `installments_status` has three values: `Unknown`, `None`, and `Outstanding`. Unknown never proves fully paid. A positive Remaining balance requires Outstanding for packet consistency. This tri-state controls private-packet completeness; it does not block commercial matching. A payment sheet is not parsed into verified installment affordability.
 
@@ -165,10 +167,10 @@ Resale needs an Owner. Primary inventory must not have one. Owner-linked invento
 |---|---|
 | Every Unit except confirmed empty land | Unit-specific Layout (`unit_layout`), not a Compound plan |
 | Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) and a consistent Outstanding declaration |
-| Delivery today or earlier, using the site date | Unit Pictures (`unit_photo`) |
-| Delivery in the future | Building Design (`building_design`, PDF or supported image) |
+| Ready to Move under the handover policy | Unit Pictures (`unit_photo`) |
+| Awaiting handover | Building Design (`building_design`, PDF or supported image) |
 
-These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. On delivery day the required media changes to Unit Pictures without a save. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
+These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. Once handover is confirmed the media requirement changes to Unit Pictures. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
 
 For example, an otherwise eligible standalone Residential Land Unit with positive land area, no finishing and no documents can match only after explicit empty-land confirmation. If delivery is tomorrow and installments are None, `ready` can be true while `packet_missing` contains just `building_design`. Tomorrow it contains `unit_photo` instead. A conventional parcel without confirmation does not get the exemption.
 
@@ -215,9 +217,9 @@ Do not call initialization as a routine repair or reset the control boundary/cur
 5. Review Internal Unit Suggestions on an active Requested Interest. **Review in guided action** requires the allowed Add Interest / Match Requested Unit action and no conflicting current action. It prefills that exact request and a draft Unit selection.
 6. Complete the required next-action details and use the final **Submit**. Only this approved bundle can promote matched inventory Interests and fulfill the original request. Offers remain a separate explicit workflow action.
 
-[`submit_lead_action_bundle`](../real_estate_crm_customs/api.py#L4108) processes one Frappe transaction with an idempotency key. For Match Requested Unit, it requires exactly one Requested Interest and readable scope. It locks selected Units, checks current permissions and readiness, and enforces the saved request's hard preferences before applying the submitted snapshot. An incompatible change in a draft cannot silently override the saved request's hard conditions. Save an unlocked requirement edit first when those conditions need changing.
+[`submit_lead_action_bundle`](../real_estate_crm_customs/api.py) processes one Frappe transaction with an idempotency key. For Match Requested Unit, it requires exactly one Requested Interest and readable scope. It locks selected Units, checks current permissions and readiness, and enforces the saved request's hard preferences before applying the submitted snapshot. An incompatible change in a draft cannot silently override the saved request's hard conditions. Save an unlocked requirement edit first when those conditions need changing.
 
-The bundle creates or reuses inventory Interests, transitions the source request to Fulfilled, and records replacement links. Validation failure rolls back the bundle. The preview and stored suggestion are not final authorization. Direct requirement edits use [`update_interest_record`](../real_estate_crm_customs/api.py#L1905); they cannot link inventory or change category and require an unlocked Requested Interest.
+The bundle creates or reuses inventory Interests, transitions the source request to Fulfilled, and records replacement links. Validation failure rolls back the bundle. The preview and stored suggestion are not final authorization. Direct requirement edits use [`update_interest_record`](../real_estate_crm_customs/api.py); they cannot link inventory or change category and require an unlocked Requested Interest.
 
 ## Operating examples
 

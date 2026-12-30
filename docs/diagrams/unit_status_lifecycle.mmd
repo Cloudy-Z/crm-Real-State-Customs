@@ -8,7 +8,7 @@ stateDiagram-v2
     Reserved --> Available: closing abandoned before signature
     Reserved --> Sold: Contract Signed, Deal Type Buy\n(sold_interest set)
     Reserved --> Rented: Contract Signed, Deal Type Rent
-    Rented --> Available: manager "Return to Market"\n(lease ended)
+    Rented --> Available: Manager release with Owner verification hold
     Sold --> [*]
 
     note right of Reserved

@@ -1,5 +1,7 @@
 # Real Estate CRM: Technical Guide
 
+> **Enhanced pre-release:** See the [paired-branch guide and acceptance checklist](ENHANCED_PRE_RELEASE.md) for current workflows and upgrade precautions. Earlier release notes are historical.
+
 **Audience:** developers, implementers, administrators, and anyone who needs to understand how the system works.
 **Snapshot:** December implementation, reviewed 29 December 2026. Custom app `main` and CRM portal `develop` must be released together, backend migrate first. Actual checks, branch SHAs and deployments are in [release validation](RELEASE_VALIDATION.md).
 **Companion files:** [`AGENTS.md`](../AGENTS.md) is the condensed rulebook for AI coding agents. The editable diagrams in [`diagrams/`](diagrams/) are the sources for every diagram in this guide.
@@ -207,7 +209,7 @@ erDiagram
         Check is_empty_land "explicit declaration"
         Attach unit_layout "unless confirmed empty land"
         Attach payment_sheet "private optional packet"
-        Attach unit_photo "private from delivery day"
+        Attach unit_photo "private after handover"
         Attach building_design "private before delivery"
     }
     REAL_ESTATE_UNIT_TYPE {
@@ -278,11 +280,11 @@ Example: Paid 1,000,000 and Remaining 2,000,000 give Original 3,000,000. Net Ove
 
 | Physical property column | Order on a wide screen |
 |---|---|
-| Core and location | Unit Category → Inventory Type → Unit Type → Destination → Developer → Compound → Finishing Status → Delivery Date → Unit Number (per contract) |
+| Core and location | Unit Category → Inventory Type → Unit Type → Destination → Developer → Compound → Finishing Status → Delivery Month → Unit Number (per contract) |
 | Dimensions | Floor → Floors → built-up area (BUA), Area Unit, land, garden, roof and terrace areas |
 | Specifications and status | No. of Beds → No. of Baths → Nanny → Driver → Storage → Parking → Availability Status |
 
-The general Unit form shows workflow-controlled Availability Status. Owner Add Property omits it, locks the Owner and Resale source, and keeps Pricing Method. Listing Purpose remains stored for sale/rent eligibility and closing, not shown as an agent choice. Fast Selling is a Unit tag. The Owner panel counts only tagged Units returned to the current user; it does not create an Owner flag.
+The general Unit form shows workflow-controlled Availability Status. Owner Add Property omits it, locks the Owner and Resale source, and keeps Pricing Method. Available for exposes Sale and Rent toggles on one property. Owner intent is a default only. Fast Selling is a Unit tag. The Owner panel counts only tagged Units returned to the current user; it does not create an Owner flag.
 
 The Unit Type master answers three independent questions. `can_exist_outside_compound` permits a standalone address, `room_counts_applicable` controls room data, and `is_land` permits the agent to confirm empty land. Never infer these from a translated label, a missing Compound, or zero rooms. Destination remains required. Gas stations and schools can be standalone without receiving the land exemption.
 
@@ -305,7 +307,7 @@ All Buyer actions are recorded in a single popup (`LeadUnifiedActionDialog.vue`)
 
 1. Choose the action (or open the planned one) and choose **Do now** or **Schedule**.
 2. Enter the result (for example call Answered, then Interested).
-3. If Interested, enter Category Buy/Rent, then Unit Category → Inventory Type → Unit Type → Destination → Developer → Compound → Finishing Status → Delivery Date → No. of Beds → Nanny. Keep conditional budgets/International details separate. Linked type/place alternatives preserve branches rather than flattening Links.
+3. If Interested, enter Category Buy/Rent, then Unit Category → Market → Unit Type → Destination → Developer → Compound → Finishing Status → Delivery Month → No. of Beds → Nanny. Keep conditional budgets/International details separate. Linked type/place alternatives preserve branches rather than flattening Links.
 4. Run Smart Match and multi-select Units, or record a **Request** when nothing in inventory fits. Outsourced and international requests have their own fields.
 5. Choose the **Next Action**. It is required at final submit when the workflow needs a successor.
 6. Submit. The action result, requirement, Interests, audit rows, Event and next action are saved in **one transaction** (`submit_lead_action_bundle`). A `client_request_id` makes a double click or a retry safe.
@@ -322,14 +324,14 @@ flowchart TD
     W --> B
     B -- "Call" --> C{"Call result"}
     C -- "No Answer" --> NA["no-answer streak +1, lifetime total +1<br/>Next Action required"]
-    C -- "Wrong Number / Invalid - Disconnected" --> NA2["recorded; Next Action required"]
+    C -- "Wrong Number / Invalid - Disconnected" --> NA2["recorded; correct number or change channel"]
     NA --> B
     NA2 --> B
     C -- "Answered" --> D{"Interested?"}
     D -- "Not Interested" --> NI["interest_status = Not Interested<br/>commercial actions blocked;<br/>only a manager can requalify"]
     D -- "Interested" --> R["Requirements in the same popup<br/>Category Buy / Rent; ordered property criteria<br/>linked type/place alternatives, finishing, delivery, beds, Nanny<br/>conditional budgets and International details"]
     R --> SM["Commercially ready Smart Match; select several Units<br/>domestic scope or verified International Real Estate"]
-    SM -- "units selected" --> M["one Matched Interest per Unit"]
+    SM -- "units selected" --> M["one active Matched Interest per Unit and transaction"]
     SM -- "no suitable unit" --> RQ["Requested Interest<br/>(requirements snapshot kept)"]
     M --> NX["Next Action (required at final submit):<br/>Call, Explore Meeting, Send Offer, ..."]
     RQ --> NX
@@ -338,7 +340,9 @@ flowchart TD
     RV --> M
     NX --> SUB(["Submit once: result + requirements + Interests +<br/>status audit + next action saved together"])
     SUB --> L{"Per-Interest row actions"}
-    L -- "Send Offer (WhatsApp with unit details)" --> OS["Offer Sent"]
+    L -- "Prepare WhatsApp" --> PRE["Draft: not sent"]
+    PRE -- "Agent confirms sent" --> OS["Offer Sent"]
+    PRE -- "Cancel draft" --> L
     OS -- "Offer Decision: select" --> OA["Offer Accepted"]
     OS -- "Change Requirements" --> SUP["Superseded + new Interests"]
     OS -- "Reject" --> REJ["Rejected (Lead not lost)"]
@@ -398,7 +402,7 @@ stateDiagram-v2
     Requested --> Superseded
     Requested --> Cancelled
 
-    Matched --> OfferSent: Send Offer (dispatched)
+    Matched --> OfferSent: Confirm WhatsApp sent
     Matched --> Superseded
     Matched --> Cancelled
 
@@ -466,27 +470,24 @@ Important behaviours:
 
 ## 7. Lead status rollup
 
-Lead status is calculated, never typed. Buyer rollup uses **New, Fresh Lead, Requested, Offer Sent, Negotiating, Closing and Closed Won**. Owner rollup additionally uses **Pricing, Documents Pending and Listed**, derived from owned Units. Qualification, Unit availability, Owner listing state and commercial readiness are separate facts.
+Lead status is calculated, never typed. Buyer rollup uses **New, Fresh Lead, Requested, Matched, Offer Sent, Negotiating, Closing and Closed Won**. Owner rollup additionally uses **Pricing, Documents Pending and Listed**, derived from owned Units. Qualification, Unit availability, Owner listing state and commercial readiness are separate facts.
 
 ```mermaid
-%% CRM Lead.status is a read-only summary of the Lead's Interests.
-%% Source of truth: _rollup_target() in interest_workflow.py. First matching rule wins.
+%% First matching condition wins. The workboard separately counts signed deals.
 flowchart TD
-    Start(["Recalculate Lead status<br/>(after every Interest transition)"]) --> Q1{"Any Interest is Closed Won<br/>WITH contract reference, signed date,<br/>recorded-by and closed-won time?"}
-    Q1 -- yes --> S1["Closed Won"]
-    Q1 -- no --> Drop["Ignore terminal Interests<br/>(Rejected, Superseded, Fulfilled, Cancelled, Closed Won)"]
-    Drop --> Q2{"Any active Interest in Closing?"}
-    Q2 -- yes --> S2["Closing"]
-    Q2 -- no --> Q3{"Any active Interest in Offer Accepted,<br/>Negotiating, Showing Scheduled,<br/>Shown - Considering or Shown - Interested?"}
-    Q3 -- yes --> S3["Negotiating"]
-    Q3 -- no --> Q4{"Any active Interest in<br/>Offer Sent or Offer Viewed?"}
-    Q4 -- yes --> S4["Offer Sent"]
-    Q4 -- no --> Q5{"Any active Requested Interest?"}
-    Q5 -- yes --> S5["Requested"]
-    Q5 -- no --> S6["Origin status<br/>New (manual / import) or Fresh Lead (API / campaign)"]
-
-    Note1["Matched alone never moves the Lead.<br/>Qualification (Interested / Not Interested) is a separate<br/>read-only flag: interest_status."]
-    S6 -.-> Note1
+ A[Read standalone Buyer Interests] --> B{Active Closing?}
+ B -->|Yes| C[Closing]
+ B -->|No| D{Accepted, negotiating or showing?}
+ D -->|Yes| E[Negotiating]
+ D -->|No| F{Sent or viewed?}
+ F -->|Yes| G[Offer Sent]
+ F -->|No| H{Matched?}
+ H -->|Yes| I[Matched: offer pending]
+ H -->|No| J{Requested?}
+ J -->|Yes| K[Requested]
+ J -->|No| L{No active work and verified signed deal?}
+ L -->|Yes| M[Closed Won]
+ L -->|No| N[Origin: New or Fresh Lead]
 ```
 
 A Property Setter makes `status` read-only, and the CRM Lead `validate` hook (`guard_crm_lead_workflow`) rejects manual changes. Qualification can be changed only by a manager through **Requalify**, which requires a reason.
@@ -541,7 +542,7 @@ flowchart TD
 - Once Interested, the Lead panel offers **Add Property**, General Follow-up and Explore Meeting. Add Property opens the same full, tabbed/sectioned Unit intake layout used by the Unit form; it is not a compact subset of fields.
 - A full Add Property submission creates a Resale Unit owned by the current Owner, a completed audit action, and exactly one successor: Collect Owner Price when Owner figures are missing, Agent Pricing for the agent path, or Documents Collection for priced Owner Price. Owner/source are server-fixed; ordinary updates cannot change or clear assigned ownership.
 - Unit actions are **Agent Pricing**, **Price Decision**, **Listing Documents** and **Availability Verification**. There is at most one open required Owner action per Lead or Unit, protected by Lead/Unit row locks.
-- `reconcile_owner_lead_rollup()` derives Owner Lead status in this order: Closed Won, Closing, Negotiating, Listed, Documents Pending, Pricing, then the original New/Fresh status. Buyer Interest status never derives an Owner’s pricing/listing stage.
+- `reconcile_owner_lead_rollup()` derives Owner Lead status in this order: Closing, Negotiating, Listed, Documents Pending, Pricing, Closed Won, then the original New/Fresh status. Buyer Interest status never derives an Owner’s pricing/listing stage.
 - Buyer **Owner Meetings** and **Showings** still create an Event projection on the Owner Lead and a Unit showing row. Buyer Closing / signed contract changes the Unit availability and refreshes the Owner rollup; it does not substitute an Owner listing action.
 
 Owner Add Property requires an Interested Owner and uses one atomic action path whether opened directly or from the current Add Property action. A different open Lead action must be completed first. Retrying the same client request does not duplicate intake or its successor.
@@ -573,10 +574,10 @@ The Owner may choose **Owner Price** or **Agent Pricing**; either path permits a
 |---|---|
 | Every Unit except confirmed empty land | Unit-specific Layout (`unit_layout`), not a Compound plan |
 | Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) and a consistent Outstanding declaration |
-| Delivery today or earlier, using the site date | Unit Pictures (`unit_photo`) |
-| Delivery in the future | Building Design (`building_design`, PDF or supported image) |
+| Ready to Move under the handover policy | Unit Pictures (`unit_photo`) |
+| Awaiting handover | Building Design (`building_design`, PDF or supported image) |
 
-These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. On delivery day the required media changes to Unit Pictures without a save. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
+These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. Once handover is confirmed the media requirement changes to Unit Pictures. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
 
 Files remain private, distinct and correctly Unit/field-bound with valid content; no legal-file alias, public/remote URL, cross-Unit file or generic Compound plan qualifies. Authorized current-user staged uploads are claimed under lock. Live date/File checks return reason codes, not private URLs or Owner details. No public website, feed, publication state or publish action exists.
 
@@ -654,7 +655,7 @@ Suggestions have both-side and related Owner permission checks and live re-evalu
 
 - **Inventory Type** says where a Unit comes from: Primary, Resale or International. The old "Rental" inventory type was removed, and existing Rental Units were migrated to Resale + For Rent.
 - **Listing Purpose** says what the Unit is offered for: For Sale, For Rent, or For Sale or Rent. Rent is allowed only for Resale Units.
-- Either pricing path can save without sale/rent amounts. Commercial readiness needs positive supplied sale price for Buy or positive monthly/daily rent for Rent; monthly-budget scoring cannot compare daily-only rent. Blank sale totals are unknown, not zero. Owner full approval checks every side of a dual-purpose listing. Stored Listing Purpose is hidden from agent controls and defaults only on new Units from Owner intent.
+- Both pricing paths allow saving without amounts. Sale and Rent have independent approval and price gates by default. Shared legal evidence is required. A daily-only rate cannot prove monthly affordability. Owner intent only prefills the property selection.
 - A Buyer Interest has a required **Deal Type**: Buy or Rent. Smart Match shows only Units listed for that purpose. Rent Interests are matched on the **monthly rent budget** instead of the total price, and rent searches cover Resale only.
 - The WhatsApp offer message shows monthly or daily rent for Rent Interests.
 - Signing a Rent contract sets the Unit to **Rented**. A manager returns it to the market when the lease ends.

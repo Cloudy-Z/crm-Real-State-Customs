@@ -1,5 +1,7 @@
 # December Buyer requirements, Unit intake and matching
 
+> **Enhanced pre-release:** See the [paired-branch guide and acceptance checklist](../../ENHANCED_PRE_RELEASE.md) for current workflows and upgrade precautions. Earlier release notes are historical.
+
 The field lists and ranks below are defaults. See [manager configuration](../../CRM_CONTROL_PANEL.md) and the [editable resolver flow](../../diagrams/popup_policy.mmd) for permitted per-type changes. Structural, financial and private evidence rules still apply.
 
 The December working tree implements linked Buyer alternatives, optional initial prices, standalone Unit intake, commercial readiness and internal reverse suggestions. This contract describes backend `main` and portal `develop`, reviewed on 29 December 2026, and supersedes the earlier proposal in this directory. Actual test, site-migration and deployment results belong in [release validation](../../RELEASE_VALIDATION.md).
@@ -51,11 +53,11 @@ Only International **Real Estate** matches Units, and only International invento
 
 | Physical property column | Order on a wide screen |
 |---|---|
-| Core and location | Unit Category → Inventory Type → Unit Type → Destination → Developer → Compound → Finishing Status → Delivery Date → Unit Number (per contract) |
+| Core and location | Unit Category → Inventory Type → Unit Type → Destination → Developer → Compound → Finishing Status → Delivery Month → Unit Number (per contract) |
 | Dimensions | Floor → Floors → built-up area (BUA), Area Unit, land, garden, roof and terrace areas |
 | Specifications and status | No. of Beds → No. of Baths → Nanny → Driver → Storage → Parking → Availability Status |
 
-The general Unit form shows workflow-controlled Availability Status. Owner Add Property omits it, locks the Owner and Resale source, and keeps Pricing Method. Listing Purpose remains stored for sale/rent eligibility and closing, not shown as an agent choice. Fast Selling is a Unit tag. The Owner panel counts only tagged Units returned to the current user; it does not create an Owner flag.
+The general Unit form shows workflow-controlled Availability Status. Owner Add Property omits it, locks the Owner and Resale source, and keeps Pricing Method. Available for exposes Sale and Rent toggles on one property. Owner intent is a default only. Fast Selling is a Unit tag. The Owner panel counts only tagged Units returned to the current user; it does not create an Owner flag.
 
 The Unit Type master answers three independent questions. `can_exist_outside_compound` permits a standalone address, `room_counts_applicable` controls room data, and `is_land` permits the agent to confirm empty land. Never infer these from a translated label, a missing Compound, or zero rooms. Destination remains required. Gas stations and schools can be standalone without receiving the land exemption.
 
@@ -108,10 +110,10 @@ Buy readiness needs positive Total Selling Price with `sale_price_set`. Rent nee
 |---|---|
 | Every Unit except confirmed empty land | Unit-specific Layout (`unit_layout`), not a Compound plan |
 | Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) and a consistent Outstanding declaration |
-| Delivery today or earlier, using the site date | Unit Pictures (`unit_photo`) |
-| Delivery in the future | Building Design (`building_design`, PDF or supported image) |
+| Ready to Move under the handover policy | Unit Pictures (`unit_photo`) |
+| Awaiting handover | Building Design (`building_design`, PDF or supported image) |
 
-These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. On delivery day the required media changes to Unit Pictures without a save. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
+These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. Once handover is confirmed the media requirement changes to Unit Pictures. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
 
 Files must be distinct private `/private/files/` File records attached to this exact Unit and evidence field, with valid content/type. Authorized current-user staged uploads are claimed transactionally. Cross-Unit files, duplicate URLs, broken content, public/remote URLs and legal-file aliases fail. Owner proof/ID/agreement have separate private Unit/evidence-area associations. Packet files stay private. Readiness returns reason codes, not private URLs or Owner details. No Guest endpoint, public derivative, feed, publication state or publish action is added.
 

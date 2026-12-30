@@ -1,5 +1,14 @@
 # AGENTS.md — Real Estate CRM knowledge base for AI agents
 
+### Enhanced pre-release · 30 December 2026
+
+Use the paired `enhanced-pre-release` branches. Start with [the branch handoff](docs/ENHANCED_PRE_RELEASE.md) and its acceptance checklist. These rules supersede earlier December examples. Do not push these changes to `main` or `develop` or deploy without separate authorization.
+
+- Runtime market policy comes from `market_policy.py`, the Settings Single and the same version-locked publication API as form rules. New domestic purchases default to Both. Keep historic scope and each selected Unit’s actual source. Use active Buyer + Unit + transaction for identity. Saved matching criteria are locked; edit before matching. Finish a request only by explicit choice.
+- `delivery_policy.py` and `MonthPicker.vue` use `YYYY-MM` and indexed month projections. Preserve historic full dates. Never parse a contract signature as a delivery month. Default to manager-confirmed handover. Forecast alone is not readiness.
+- Offer preparation is not dispatch. Confirm through `confirm_lead_offer_sent`; keep both linked calendars and Unit showing rows synchronized. Matched is an active stage. Prior wins never outrank active work.
+- Owner defaults do not override Sale/Rent choices. Verify evidence explicitly. Per-side approval, shared legal proof and the physical lock are separate. Reservation cancels stale Unit tasks; release reconciles them. A lease release hold requires Owner reconfirmation and has no grace period.
+
 This file is the working memory of the project. Read it fully before you change anything in this repository or in the CRM fork. It records the business model, the rules that must never be broken, how the code is organised, how to make each kind of change safely, and the mistakes that already happened so they are not repeated.
 
 The human-readable explanation of the same system is in [`docs/TECHNICAL_GUIDE.md`](docs/TECHNICAL_GUIDE.md). Editable Mermaid diagrams are in [`docs/diagrams/`](docs/diagrams/).
@@ -18,7 +27,7 @@ Keep Buyer’s ten ordered criteria separate from the three physical columns. Th
 
 Use the active Unit Type’s `is_land`, `room_counts_applicable` and `can_exist_outside_compound` independently. Do not infer vacancy. Only explicit `is_empty_land` on valid land permits missing finishing and layout. Require positive land area for commercial use, preserve stored project links and never silently erase historic fields. Keep Destination and issued SKU protections.
 
-Recheck `packet_ready` separately from `ready`. Layout is required except on confirmed empty land. Require a Payment Sheet when outstanding and use the site date: Building Design before delivery, Unit Pictures starting on delivery day, even for empty land. Never publish or serialize private File URLs through readiness. The v16 patch `patches/v16_0/land_unit_intake.py` sets master defaults only. Keep a blank first Finishing Status option to prevent Frappe defaulting to Core & Shell. Exercise fresh install, repeat migration, Owner intake and reverse matching when changing `install.py`, the Unit controller or `inventory_readiness.py`.
+Recheck `packet_ready` separately from `ready`. Layout is required except on confirmed empty land. Require a Payment Sheet when outstanding and use the site date: Building Design until handover, Unit Pictures when Ready to Move, even for empty land. Never publish or serialize private File URLs through readiness. The v16 patch `patches/v16_0/land_unit_intake.py` sets master defaults only. Keep a blank first Finishing Status option to prevent Frappe defaulting to Core & Shell. Exercise fresh install, repeat migration, Owner intake and reverse matching when changing `install.py`, the Unit controller or `inventory_readiness.py`.
 
 ### December contract
 
@@ -66,7 +75,7 @@ Breaking any of these has already caused production incidents or violates an exp
 1. **`party_type` is the only Lead role authority.** Values are `Buyer` or `Owner`. `custom_type` and `lead_type` were removed; they may only appear inside migration/repair code. Use `party_roles.py` helpers (`normalize_party_role`, `is_owner_role`, `OWNER_ROLE`), never string literals scattered in code. Legacy `Seller` input is normalised to `Owner`.
 2. **Unit ownership is Owner-only.** `Real Estate Unit.owner_lead` may only point to an Owner Lead. A Buyer is linked to Units **only through `Lead Interest`**. A Lead that owns Units cannot change its role, and a Buyer that has Interests cannot change its role.
 3. **`Lead Interest` is the workflow authority.** Each Interest has its own `workflow_status`, transitions (`Lead Interest Transition`), and lock. The child table `Lead Interested Unit` is a dual-write mirror for old screens. Do not read state from it, and do not promote it back to authority.
-4. **Lead `status` is a read-only rollup.** Agents never set it. Buyer status is recomputed from Interests by `_rollup_target()` in `interest_workflow.py`; Owner status is derived only from owned Units by `reconcile_owner_lead_rollup()` in `owner_workflow.py`. Used statuses are `New`, `Fresh Lead`, `Requested`, `Pricing`, `Documents Pending`, `Listed`, `Offer Sent`, `Negotiating`, `Closing`, and `Closed Won`. Never use a Buyer Interest to drive an Owner Lead or an Owner Unit to drive a Buyer Lead.
+4. **Lead `status` is a read-only rollup.** Agents never set it. Buyer status is recomputed from Interests by `_rollup_target()` in `interest_workflow.py`; Owner status is derived only from owned Units by `reconcile_owner_lead_rollup()` in `owner_workflow.py`. Used statuses are `New`, `Fresh Lead`, `Requested`, `Matched`, `Pricing`, `Documents Pending`, `Listed`, `Offer Sent`, `Negotiating`, `Closing`, and `Closed Won`. Never use a Buyer Interest to drive an Owner Lead or an Owner Unit to drive a Buyer Lead.
 5. **Qualification is separate from status.** `interest_status` (`Interested` / `Not Interested`) is read-only for agents. Only a Sales Manager or System Manager can change it, through `requalify_lead`.
 6. **Interests are created only by the workflow.** Direct inserts are blocked unless the code runs inside `interest_creation_context()` (`workflow_context.py`). Do not add "Add Interest" buttons outside the action cycle.
 7. **One popup, one atomic submit.** A Buyer action is entered in `LeadUnifiedActionDialog.vue`. Its fields are revealed in sequence and saved with **one** call, `submit_lead_action_bundle`. Agents must be able to fill every requirement field **before** choosing the Next Action. Next Action is validated only at final submit, and only when the workflow requires it. Never remove that final validation.
@@ -160,19 +169,11 @@ Terminal: Closed Won, Rejected, Superseded, Fulfilled, Cancelled
 Row actions per state are defined in `_allowed_interest_action_definitions` (api.py). An Interest on a Unit that is Sold or Rented, or Reserved by **another** Interest, has no actions.
 
 ### 5.4 Lead status rollup (`_rollup_target`)
-The first matching rule wins:
-1. **Closed Won**: any Interest is Closed Won with contract evidence.
-2. **Closing**: any active Interest is in Closing.
-3. **Negotiating**: any active Interest is Offer Accepted, Negotiating, Showing Scheduled, Shown - Considering or Shown - Interested.
-4. **Offer Sent**: any active Interest is Offer Sent or Offer Viewed.
-5. **Requested**: any active Interest is Requested.
-6. Otherwise the **origin** status (New or Fresh Lead).
-
-Matched alone does not move the Lead. A rejected offer therefore drops the Lead back to its previous stage; it does not mark the Lead lost.
+Active stages take priority: Closing → Negotiating → Offer Sent → Matched → Requested. Only without active work can an evidence-backed signed deal yield Closed Won. Otherwise use the New/Fresh origin. Rejecting one option does not end qualification. See the [rollup diagram](docs/diagrams/lead_status_rollup.mmd).
 
 ### 5.5 Next Action rule (`_next_action_is_required`)
 - Not required when the outcome is Rescheduled, or after a batch Send Offer (each offered row gets its own menu instead).
-- Initial Qualification call: required when the call was not answered, or when the Lead was qualified as Interested.
+- Initial Qualification call: required for retryable no-answer outcomes, or when the Lead was qualified as Interested.
 - Otherwise: required while any Interest in the action's scope is still active, or, for Lead-scoped actions, while the Lead is Interested.
 
 ### 5.6 Owner linkage from the Buyer cycle

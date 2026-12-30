@@ -1,5 +1,19 @@
 # December Buyer and Unit release: validation and rollout
 
+## Enhanced pre-release · 30 December 2026
+
+[Paired branch guide, migration precautions and manual checklist](ENHANCED_PRE_RELEASE.md). The tested trees are based on backend `8bb4e08` and portal `31d92ef`. No production connection or deployment.
+
+| Check | Observed result |
+|---|---|
+| Custom app | 333 Python tests passed. All 25 JSON files passed strict parsing; DocType field order checked. |
+| Portal | 266 Vitest tests passed in 21 files. Two further mounted tests passed with actual Frappe UI controls. Changed-file lint: no errors, three multiple-component warnings. |
+| Frappe 16.65.0 | Installed CRM and the custom app on a new disposable site. Ran two migrations on that site and two on a previously installed test site. Both passed. |
+| Database-backed scenarios | Each site passed 19 mixed-purchase and 22 dual-rental assertions, including manager activation/restore, private verification, mixed Exact matching without a ceiling, separation of draft from confirmed dispatch, closing, cancellation, signed contracts, lease release and re-entry hold. Test transactions rolled back. No real message sent. |
+| Build | Production portal output built inside a bench-shaped workspace after the standalone checkout lacked the existing socket configuration import. Workbox still warns that `brace_expansion_1.expand` is not a function. Do not assume offline precaching works. |
+
+The tested application and portal source directories matched the branch working trees byte-for-byte. Real-device, concurrent-agent and production-data acceptance remain separate checks.
+
 The December changes passed a clean install and repeated migrations on disposable Frappe **16.65.0** sites. They have not been deployed to the live Frappe Cloud site. No public property website, listing publication endpoint, automatic offer or customer message was added.
 
 ## 29 December 2026: manager-configured forms

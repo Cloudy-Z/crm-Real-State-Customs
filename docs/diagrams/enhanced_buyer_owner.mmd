@@ -1,0 +1,50 @@
+%% Enhanced pre-release: default manager policy. A transaction belongs to its Interest, not the Lead.
+flowchart TB
+  subgraph Buyers["Buyer: one requirement, many candidate Units"]
+    direction TB
+    B["Qualify Buyer"] --> D{"Transaction"}
+    D -->|Buy locally| BUY["Search Primary + Resale by default"]
+    D -->|Rent locally| RENT["Search eligible Owner rentals"]
+    D -->|International| INT["Country and applicable international criteria"]
+    BUY --> Q["One request: preferences, budget and latest delivery month"]
+    RENT --> Q
+    INT -->|Real estate| Q
+    INT -->|Other| OTHER["Separate non-property workflow"]
+    Q --> M["Smart Match: compare by year and month"]
+    M -->|No fit| OPEN["Keep request open for new inventory"]
+    OPEN -->|New suggestion| M
+    OPEN -.->|Keep open unless agent chooses Finish request| OPEN
+    M -->|Agent selects one or more| C["One active Interest per Buyer, Unit and transaction"]
+  end
+  subgraph Owners["Owner: choices belong to each property"]
+    direction TB
+    O["Qualify Owner"] --> U["Add Property: lock Owner, choose Unit Type"]
+    U --> P["Select Sale, Rent or both on one Unit"]
+    P --> G["Save even if unpriced. Check shared legal proof and availability."]
+    G --> S["Sale selected: check sale terms, price and approval"]
+    G --> R["Rent selected: check rental terms, rate and approval"]
+    S -->|Ready| STOCK["One inventory record, eligible transactions only"]
+    R -->|Ready| STOCK
+    G --> V["Verify availability every three months; show pending work"]
+    U --> DATE["Expected delivery month, separate handover confirmation"]
+    DATE --> MEDIA["Private packet: design until confirmed, then photos"]
+  end
+  STOCK --> M
+  subgraph Deals["Follow each selected Interest separately"]
+    direction TB
+    C --> A["Prepare offer. Confirm dispatch before marking sent."]
+    A -->|Declined| X["Close this offer only. Keep other options active."]
+    A -->|Progress| N["Showing or negotiation. Owner or Developer meeting follows the Unit."]
+    N --> L["Closing: lock one Unit across both transactions"]
+    L -->|Cancelled| RE["Release and recheck sale and rent eligibility"]
+    L -->|Reference and exact signature date| WIN["Buy: Sold. Rent: Rented. Stop incompatible offers."]
+    WIN -->|Lease ended| HOLD[Manager release: Owner confirmation required]
+    HOLD -->|Still Available and current evidence| STOCK
+    WIN --> H["Record win in history. Show remaining active work on the Lead."]
+  end
+  classDef source fill:#e1f2f0,stroke:#117269,color:#103d39
+  classDef caution fill:#fff3d8,stroke:#b87816,color:#684308
+  classDef done fill:#e5edfc,stroke:#315da6,color:#132f5f
+  class BUY,RENT,P,STOCK source
+  class OPEN,L,RE,DATE caution
+  class WIN,H done
