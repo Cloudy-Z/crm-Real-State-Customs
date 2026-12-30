@@ -17,6 +17,7 @@ import zipfile
 import frappe
 from frappe import _
 from frappe.utils import getdate, nowdate
+from real_estate_crm_customs.delivery_policy import delivery_month, is_handed_over, DeliveryError
 
 UNIT = "Real Estate Unit"
 EVIDENCE_FIELDS = ("unit_layout", "payment_sheet", "unit_photo", "building_design")
@@ -206,9 +207,9 @@ def _structural_missing(unit):
         missing.append("positive_area")
     if unit.get("delivery_date"):
         try:
-            if not getdate(unit.get("delivery_date")):
+            if not delivery_month(unit.get("delivery_date")):
                 missing.append("valid_delivery_date")
-        except (TypeError, ValueError, OverflowError, frappe.ValidationError):
+        except (TypeError, ValueError, OverflowError, frappe.ValidationError, DeliveryError):
             missing.append("valid_delivery_date")
     for field in ("paid", "over_price", "remaining", "paid_maintenance", "remaining_maintenance"):
         value = unit.get(field)
@@ -233,6 +234,8 @@ def _commercial_missing(unit, deal_type=None):
         missing.append("saved_unit")
     if unit.get("status") != "Available" or unit.get("closing_interest") or unit.get("sold_interest"):
         missing.append("available")
+    if _checked(unit.get("reentry_hold")):
+        missing.append("owner_reentry_confirmation")
     purpose = unit.get("listing_purpose")
     purposes = {"For Sale": {"Buy"}, "For Rent": {"Rent"}, "For Sale or Rent": {"Buy", "Rent"}}
     transactions = purposes.get(purpose, set())
@@ -259,7 +262,7 @@ def _commercial_missing(unit, deal_type=None):
         else:
             from real_estate_crm_customs.owner_workflow import unit_is_buyer_eligible, _listing_gate_errors
             try:
-                owner_ready = unit_is_buyer_eligible(unit) and not _listing_gate_errors(unit)
+                owner_ready = unit_is_buyer_eligible(unit) and not _listing_gate_errors(unit, deal_type=deal_type)
             except frappe.ValidationError:
                 owner_ready = False
             if not owner_ready:
@@ -300,12 +303,16 @@ def inventory_readiness(unit, deal_type=None):
     # The site date is authoritative, even if the cached delivery label has not
     # been refreshed overnight. Do not guess which file is due for an invalid date.
     if unit.get("delivery_date") and "valid_delivery_date" not in missing:
-        delivered = getdate(unit.get("delivery_date")) <= getdate(nowdate())
+        delivered = is_handed_over(unit, nowdate())
         required_media = "unit_photo" if delivered else "building_design"
         if not _file_row(unit, required_media):
             packet_missing.append(required_media)
     packet_missing = list(dict.fromkeys(packet_missing))
-    return {"ready": not missing, "missing": missing,
+    sides = {"For Sale": {"Buy"}, "For Rent": {"Rent"}, "For Sale or Rent": {"Buy", "Rent"}}.get(unit.get("listing_purpose"), set())
+    side_readiness = {side: {"missing": _commercial_missing(unit, deal_type=side)} for side in sides} if deal_type is None else {}
+    for result in side_readiness.values():
+        result["ready"] = not result["missing"]
+    return {"ready": not missing, "missing": missing, "side_readiness": side_readiness,
             "packet_ready": not packet_missing, "packet_missing": packet_missing}
 
 

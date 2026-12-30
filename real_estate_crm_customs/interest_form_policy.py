@@ -13,7 +13,7 @@ LABELS = {
     "developer": "Developer",
     "project": "Compound / Phase",
     "finishing_type": "Finishing Status",
-    "delivery_date": "Delivery Date",
+    "delivery_date": "Delivery Month",
     "min_beds": "Minimum Beds",
     "nanny": "Nanny",
 }
@@ -47,7 +47,7 @@ def schema_arguments(source):
     inventory = ("Resale" if source.get("deal_type") == "Rent" else
         "International" if category == "International" else
         "" if scope == "Both" else scope if scope in ("Resale", "Primary") else
-        category if category in ("Resale", "Primary") else "")
+        category if source.get("name") and category in ("Resale", "Primary") else "")
     return {"context": "Interest", "unit_types": types, "unit_categories": categories,
             "inventory_type": inventory}
 

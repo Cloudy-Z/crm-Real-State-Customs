@@ -184,6 +184,8 @@ class LeadInterest(Document):
                 requirement_amount(self, "requested_monthly_installment_budget"), "Maximum Monthly Installment Budget"
             )
             self.requested_delivery_date = delivery_date(self.get("requested_delivery_date"))
+            from real_estate_crm_customs.delivery_policy import normalize_document_delivery
+            normalize_document_delivery(self, "requested_delivery_date")
         except RequirementError as exc:
             frappe.throw(str(exc), frappe.ValidationError)
 

@@ -269,7 +269,8 @@ def evaluate_candidate(requirement, unit, strict=False):
         if finishing and finishing != unit.get("finishing_type"):
             gaps.append("Finishing differs")
         deadline = requirement.get("requested_delivery_date") or requirement.get("delivery_date")
-        if deadline and (not unit.get("delivery_date") or str(unit.get("delivery_date")) > str(deadline)):
+        from real_estate_crm_customs.delivery_policy import within_delivery_deadline
+        if deadline and not within_delivery_deadline(unit.get("delivery_date"), deadline):
             gaps.append("Delivery deadline not met or unknown")
     return {"eligible": not gaps, "reasons": reasons, "gaps": gaps, "hard_gaps": hard_gaps}
 

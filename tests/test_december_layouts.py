@@ -52,7 +52,7 @@ class DecemberLayoutTests(unittest.TestCase):
             flag_section = next(section for section in layout if flags[0] in flatten([section]))
             self.assertEqual(flatten([flag_section]), flags)
             self.assertEqual(len(fields), len(set(fields)))
-            self.assertNotIn("listing_purpose", fields)
+            self.assertIn("listing_purpose", fields)
             self.assertIn("pricing_method", fields)
         for field in ("status", "listing_status", "unit_layout", "payment_sheet", "unit_photo", "building_design"):
             self.assertNotIn(field, flatten(owner))
@@ -142,6 +142,7 @@ class DecemberLayoutTests(unittest.TestCase):
         self_outer = self
         self.ns["frappe"] = types.SimpleNamespace(db=DB(), get_meta=lambda _: types.SimpleNamespace(has_field=lambda field: field in view or field in ("columns", "rows", "filters")), get_all=lambda doctype, filters, **kwargs: [row for row in data[doctype] if row.dt == filters["dt"]], log_error=lambda **kwargs: logs.append(kwargs))
         self.ns["_repair_desk_personal_settings"] = lambda: None
+        self.ns["retired_layout_fields"] = lambda dt: {"listing_purpose"} if dt == "Real Estate Unit" else set()
         before = copy.deepcopy(view)
         self.assertEqual(self.ns["repair_december_saved_views"](), 1)
         self.assertEqual(self.ns["repair_december_saved_views"](), 0)
@@ -192,6 +193,7 @@ class DecemberLayoutTests(unittest.TestCase):
         logs = []
         self_outer = self
         self.ns["frappe"] = types.SimpleNamespace(db=DB(), qb=types.SimpleNamespace(Table=lambda _: Table(), from_=lambda _: Query(), update=lambda _: Query(True)), cache=Cache(), log_error=lambda **kwargs: logs.append(kwargs))
+        self.ns["retired_layout_fields"] = lambda dt: {"listing_purpose"} if dt == "Real Estate Unit" else set()
         self.ns["_repair_desk_personal_settings"]()
         self.assertEqual(len(writes), 2)
         offline = next(value for value in writes if value != newest)
@@ -216,7 +218,7 @@ class DecemberLayoutTests(unittest.TestCase):
         self.assertIn("client_request_id: requestId", script)
         self.assertNotIn("api.create_resale_unit", script)
         self.assertNotIn("frappe.client.insert", script)
-        self.assertNotIn("listing_purpose", script)
+        self.assertIn("listing_purpose", script)
         self.assertNotIn("assign_property_unit", script)
         self.assertIn("default: lead, read_only: 1", script)
         self.assertIn("inventory_readiness.get_inventory_readiness", self.ns["REAL_ESTATE_UNIT_DEFAULTS_SCRIPT"])
@@ -236,7 +238,7 @@ class DecemberLayoutTests(unittest.TestCase):
         for field in ("unit_layout", "payment_sheet", "unit_photo", "building_design"):
             self.assertEqual(setters[("Real Estate Unit", field, "depends_on")], ("eval:!doc.__islocal", "Data"))
         self.assertEqual(setters[("Real Estate Unit", "status", "read_only")], ("1", "Check"))
-        self.assertEqual(setters[("Real Estate Unit", "listing_purpose", "hidden")], ("1", "Check"))
+        self.assertEqual(setters[("Real Estate Unit", "listing_purpose", "hidden")], ("0", "Check"))
 
     def test_standard_layout_migration_preserves_manager_changes_and_skips_bad_json(self):
         writes, logs = [], []
@@ -463,7 +465,7 @@ const frm={doc:{name:'OWNER-1',party_type:'Owner'},is_new:()=>false,add_custom_b
   });
   assert.deepEqual(sectionFields.find(s=>s.name==='owner_unit_property_section').columns,expectedPropertyColumns);
   assert.deepEqual(sectionFields.find(s=>s.name==='owner_unit_flags_section').columns,[expectedFlags]);
-  for(const field of ['status','listing_purpose','unit_layout','payment_sheet','unit_photo','building_design']) assert(!d.fields_dict[field]);
+  for(const field of ['status','unit_layout','payment_sheet','unit_photo','building_design']) assert(!d.fields_dict[field]);
   await d.set_value('physical_unit_type','Apartment');
   assert.equal(d.fields_dict.project.df.reqd,true);
   await d.set_value('physical_unit_type','Land');
@@ -519,7 +521,7 @@ const frm={doc:{name:'OWNER-1',party_type:'Owner'},is_new:()=>false,add_custom_b
   assert.equal(saved.args.payload.unit_data.unit_number,'1');
   assert.equal(saved.args.payload.unit_data.is_empty_land,1);
   for(const field of ['bua','finishing_type','bedrooms','bathrooms','room_counts_confirmed','floor','number_of_floors','garden_area','roof_area','terrace_area','has_storage_room','has_parking','developer']) assert(!(field in saved.args.payload.unit_data),field);
-  for(const field of ['owner_lead','inventory_type','status','listing_purpose','down_payment','over_price','remaining']) assert(!(field in saved.args.payload.unit_data));
+  for(const field of ['owner_lead','inventory_type','status','down_payment','over_price','remaining']) assert(!(field in saved.args.payload.unit_data));
   assert.equal(reloaded,1);
   await d.config.primary_action(d.values);
   assert.equal(calls.filter(c=>c.method.endsWith('submit_owner_action'))[1].args.client_request_id,'stable-request');

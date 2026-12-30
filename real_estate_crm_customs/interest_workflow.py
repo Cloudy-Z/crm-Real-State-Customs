@@ -17,7 +17,7 @@ from real_estate_crm_customs.migration_policy import (
     parse_legacy_scope_identifiers,
 )
 from real_estate_crm_customs.party_roles import is_buyer_role, is_owner_role
-from real_estate_crm_customs.requirement_policy import DEAL_RENT, RequirementError, delivery_date
+from real_estate_crm_customs.requirement_policy import DEAL_RENT, RequirementError, signature_date
 
 # Final Unit states written by a signed contract. A Rent deal leases the Unit; a Buy deal sells it.
 UNIT_FINAL_STATUSES = ("Sold", "Rented")
@@ -130,6 +130,7 @@ LEGACY_COPY_FIELDS = (
     "requested_rent_budget",
     "requested_rent_budget_set",
     "requested_delivery_date",
+    "requested_delivery_month",
     "inventory_search_scope",
     "budget_currency",
     "requirement_budget_presence_version",
@@ -166,6 +167,7 @@ SNAPSHOT_COPY_FIELDS = {
     "requested_monthly_installment_budget",
     "requested_monthly_installment_budget_set",
     "requested_delivery_date",
+    "requested_delivery_month",
     "inventory_search_scope",
     "budget_currency",
     "requirement_budget_presence_version",
@@ -218,7 +220,10 @@ def _origin_status(lead_doc):
         value = lead_doc.get(fieldname)
         if value in (LEAD_STATUS_NEW, LEAD_STATUS_FRESH):
             return value
-    return lead_doc.get("status") or LEAD_STATUS_NEW
+    current = lead_doc.get("status")
+    if current in (LEAD_STATUS_NEW, LEAD_STATUS_FRESH):
+        return current
+    return LEAD_STATUS_FRESH if lead_doc.get("source") else LEAD_STATUS_NEW
 
 
 def _legacy_interest_values(lead_doc, row):
@@ -344,17 +349,28 @@ def migrate_legacy_lead_interests():
     existing = 0
     issues = []
     lead_names = frappe.get_all("CRM Lead", pluck="name", limit_page_length=0)
+    # Recover the first recorded origin, never the last commercial stage.
+    # A single query also covers sites where a previous migration copied
+    # the current commercial status into workflow_origin_status.
+    origins = {}
+    if frappe.db.exists("DocType", "Lead Status Transition"):
+        for event in frappe.get_all(
+            "Lead Status Transition", filters={"from_status": ["in", [LEAD_STATUS_NEW, LEAD_STATUS_FRESH]]},
+            fields=["lead", "from_status"], order_by="transitioned_on asc, creation asc", limit_page_length=0,
+        ):
+            origins.setdefault(event.lead, event.from_status)
     for lead_name in lead_names:
         lead_doc = frappe.get_doc("CRM Lead", lead_name)
-        if lead_doc.meta.has_field("workflow_origin_status") and not lead_doc.get("workflow_origin_status"):
+        if lead_doc.meta.has_field("workflow_origin_status") and lead_doc.get("workflow_origin_status") not in (LEAD_STATUS_NEW, LEAD_STATUS_FRESH):
+            origin = origins.get(lead_name) or _origin_status(lead_doc)
             frappe.db.set_value(
                 "CRM Lead",
                 lead_doc.name,
                 "workflow_origin_status",
-                _origin_status(lead_doc),
+                origin,
                 update_modified=False,
             )
-            lead_doc.workflow_origin_status = _origin_status(lead_doc)
+            lead_doc.workflow_origin_status = origin
         rows = lead_doc.get("interested_in_units") or []
         if rows and lead_doc.get("party_type") != "Buyer":
             for row in rows:
@@ -679,6 +695,16 @@ def _set_unit_closing_state(unit_name, *, status, closing_interest=None, sold_in
             update_modified=False,
         )
 
+    # Keep Owner tasks and Buyer reservation changes in the same transaction.
+    unit = frappe.get_doc("Real Estate Unit", unit_name)
+    if unit.get("owner_lead"):
+        from real_estate_crm_customs.owner_workflow import resume_owner_actions, suspend_owner_actions
+
+        if status == "Available":
+            resume_owner_actions(unit)
+        else:
+            suspend_owner_actions(unit)
+
 
 def _touch_closing_interest(interest, action=None):
     if action and interest.latest_action != action:
@@ -686,6 +712,14 @@ def _touch_closing_interest(interest, action=None):
         interest.last_transition_at = now_datetime()
         interest.last_transition_by = frappe.session.user
         interest.save(ignore_permissions=True)
+
+
+def _require_live_closing_terms(unit, interest):
+    # A matched option may have lost approval or entered a lease hold since the offer.
+    from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
+
+    if not unit_is_inventory_ready(frappe.get_doc("Real Estate Unit", unit.name), interest.get("deal_type") or "Buy"):
+        frappe.throw(_("This Unit is no longer eligible for this transaction."), frappe.ValidationError)
 
 
 def begin_interest_closing(interest_name, action=None):
@@ -717,6 +751,7 @@ def begin_interest_closing(interest_name, action=None):
     if unit.closing_interest or unit.sold_interest:
         frappe.throw(_("This Unit has inconsistent existing closing links and requires review."), frappe.ValidationError)
 
+    _require_live_closing_terms(unit, interest)
     with interest_mutation_context("contract_closing"):
         from_status = interest.workflow_status
         interest.workflow_status = "Closing"
@@ -746,7 +781,7 @@ def _normalized_contract_evidence(contract_reference, contract_signed_date):
     if not reference:
         frappe.throw(_("Contract reference is required to record Closed Won."), frappe.ValidationError)
     try:
-        signed = delivery_date(contract_signed_date)
+        signed = signature_date(contract_signed_date)
     except RequirementError as exc:
         frappe.throw(_(str(exc)), frappe.ValidationError)
     if not signed:
@@ -1081,20 +1116,21 @@ def update_action_scope_results(action, outcome=None):
 
 
 def _rollup_target(interests, origin_status):
-    # Closed Won is terminal, so it must be tested *before* terminal rows are
-    # excluded.  A bare status is not enough: historical/imported rows must
-    # have the approved signed-contract evidence.
-    if any(_has_closed_won_evidence(row) for row in interests):
-        return LEAD_STATUS_CLOSED_WON
-    active = [row for row in interests if row.workflow_status not in TERMINAL_INTEREST_STATUSES]
+    # A signed contract is a historical fact, not a lock on future work.
+    active = [row for row in interests if row.workflow_status not in TERMINAL_INTEREST_STATUSES
+              and row.get("is_active") not in (False, 0, "0")]
     if any(row.workflow_status == "Closing" for row in active):
         return LEAD_STATUS_CLOSING
     if any(row.workflow_status in {"Offer Accepted", "Negotiating", "Showing Scheduled", "Shown - Considering", "Shown - Interested"} for row in active):
         return LEAD_STATUS_NEGOTIATING
     if any(row.workflow_status in {"Offer Sent", "Offer Viewed"} for row in active):
         return LEAD_STATUS_OFFER_SENT
+    if any(row.workflow_status == "Matched" for row in active):
+        return "Matched"
     if any(row.workflow_status == "Requested" for row in active):
         return LEAD_STATUS_REQUESTED
+    if not active and any(_has_closed_won_evidence(row) for row in interests):
+        return LEAD_STATUS_CLOSED_WON
     return origin_status
 
 

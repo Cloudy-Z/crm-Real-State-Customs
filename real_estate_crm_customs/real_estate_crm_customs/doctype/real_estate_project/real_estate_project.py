@@ -15,6 +15,11 @@ class RealEstateProject(Document):
     """
 
     def validate(self):
+        from real_estate_crm_customs.delivery_policy import normalize_document_delivery, DeliveryError
+        try:
+            normalize_document_delivery(self)
+        except DeliveryError as exc:
+            frappe.throw(str(exc), frappe.ValidationError)
         self._normalize_record_type()
         self._validate_phase_hierarchy()
         self._validate_destination()

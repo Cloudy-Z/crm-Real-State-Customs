@@ -76,6 +76,7 @@ class FakeFrappe(types.SimpleNamespace):
 
 
 def extract_api(names, namespace):
+    namespace.setdefault("_default_buy_scope", lambda: "Both")
     nodes = []
     for node in ast.parse(API.read_text()).body:
         if isinstance(node, ast.FunctionDef) and node.name in names:

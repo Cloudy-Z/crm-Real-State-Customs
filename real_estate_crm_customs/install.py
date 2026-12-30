@@ -110,7 +110,7 @@ DEFAULT_CRM_LEAD_SIDE_PANEL_LAYOUT = [
 # Owner intake is a distinct transform, not a new upstream CRM Fields Layout.type.
 OWNER_UNIT_INTAKE_LAYOUT = [
     {'label': 'Owner', 'name': 'owner_unit_identity_section', 'opened': True,
-     'columns': [{'name': 'column_owner_unit_identity_section', 'fields': ['owner_lead']}]},
+     'columns': [{'name': 'column_owner_unit_identity_section', 'fields': ['owner_lead', 'listing_purpose']}]},
     unit_property_layout_section('owner_unit_property_section', owner_intake=True),
     {'label': 'Additional Flags', 'name': 'owner_unit_flags_section', 'opened': True,
      'columns': [{'name': 'column_owner_unit_flags_section', 'fields': list(UNIT_EXTRA_FIELDS)}]},
@@ -224,7 +224,7 @@ REAL_ESTATE_FIELD_LAYOUTS = {
      'type': 'Quick Entry',
      'layout': [{'label': 'Unit Identity',
                  'name': 'unit_identity_section', 'opened': True,
-                 'columns': [{'name': 'column_unit_identity_section', 'fields': ['owner_lead']}]},
+                 'columns': [{'name': 'column_unit_identity_section', 'fields': ['owner_lead', 'listing_purpose']}]},
                 {'label': 'Property Details',
                  'name': 'unit_property_section',
                  'opened': True,
@@ -305,7 +305,7 @@ REAL_ESTATE_FIELD_LAYOUTS = {
      'type': 'Data Fields',
      'layout': [{'label': 'Unit Identity',
                  'name': 'unit_identity_data_section', 'opened': True,
-                 'columns': [{'name': 'column_unit_identity_data_section', 'fields': ['sku', 'owner_lead']}]},
+                 'columns': [{'name': 'column_unit_identity_data_section', 'fields': ['sku', 'owner_lead', 'listing_purpose']}]},
                 {'label': 'Property Details',
                  'name': 'unit_property_data_section',
                  'opened': True,
@@ -339,7 +339,7 @@ REAL_ESTATE_FIELD_LAYOUTS = {
                 {'label': 'Additional Flags', 'name': 'unit_flags_data_section', 'opened': True,
                  'columns': [{'name': 'column_unit_flags_data_section', 'fields': ['fast_selling', 'room_counts_confirmed', 'installments_status', 'is_empty_land']}]},
                 {'label': 'Location and Delivery Summary', 'name': 'unit_summary_data_section', 'opened': True,
-                 'columns': [{'name': 'column_unit_summary_data_section', 'fields': ['delivery_status', 'master_compound']}]},
+                 'columns': [{'name': 'column_unit_summary_data_section', 'fields': ['delivery_status', 'delivery_timing_status', 'handover_confirmed', 'handover_confirmed_on', 'handover_confirmed_by', 'master_compound']}]},
                 {'label': 'Financial Information',
                  'name': 'unit_financial_data_section',
                  'opened': True,
@@ -594,7 +594,7 @@ REAL_ESTATE_STANDARD_VIEWS = [
             {"label": "Owner Lead", "type": "Link", "key": "owner_lead", "width": "14rem"},
             {"label": "Last Modified", "type": "Datetime", "key": "modified", "width": "8rem"},
         ],
-        "rows": ["name", "unit_number", "sku", "project", "master_compound", "destination", "developer", "inventory_type", "unit_category", "physical_unit_type", "status", "fast_selling", "total_selling_price", "rental_monthly_rate", "owner_lead", "modified"],
+        "rows": ["name", "unit_number", "sku", "project", "master_compound", "destination", "developer", "inventory_type", "unit_category", "physical_unit_type", "status", "fast_selling", "total_selling_price", "rental_monthly_rate", "owner_lead", "delivery_date", "delivery_month", "delivery_status", "delivery_timing_status", "modified"],
     },
     {
         "label": "Unit Types",
@@ -639,7 +639,7 @@ REAL_ESTATE_STANDARD_VIEWS = [
 
 REAL_ESTATE_QUICK_FILTERS = {
     "CRM Lead": ['lead_name', 'email', 'status', 'source', 'party_type', 'owner_intent', 'investor', 'lead_owner', 'selection_tier'],
-    "Real Estate Unit": ['unit_number', 'sku', 'project', 'master_compound', 'destination', 'developer', 'inventory_type', 'unit_category', 'physical_unit_type', 'floor', 'finishing_type', 'status', 'delivery_status', 'owner_lead', 'fast_selling'],
+    "Real Estate Unit": ['unit_number', 'sku', 'project', 'master_compound', 'destination', 'developer', 'inventory_type', 'unit_category', 'physical_unit_type', 'floor', 'finishing_type', 'status', 'delivery_status', 'delivery_month', 'delivery_timing_status', 'owner_lead', 'fast_selling'],
     "Property Developer": ["developer_name", "founded_year", "company_registration"],
     "Real Estate Project": ["project_name", "record_type", "parent_compound", "destination", "developer", "status"],
     "Real Estate Destination": ["destination_name", "destination_code", "country", "is_active"],
@@ -798,6 +798,7 @@ def ensure_real_estate_lead_statuses():
         {"lead_status": "New", "type": "Open", "color": "gray", "position": 5},
         {"lead_status": "Fresh Lead", "type": "Open", "color": "blue", "position": 10},
         {"lead_status": "Requested", "type": "Ongoing", "color": "orange", "position": 20},
+        {"lead_status": "Matched", "type": "Ongoing", "color": "blue", "position": 28},
         # Owner-only rollups from owned Units. Buyer statuses remain derived
         # exclusively from standalone Lead Interest lifecycle records.
         {"lead_status": "Pricing", "type": "Ongoing", "color": "orange", "position": 22},
@@ -931,6 +932,9 @@ def setup_real_estate_client_scripts():
     if not frappe.db.exists("DocType", "Client Script"):
         return
     ensure_client_script("Real Estate Unit Defaults", "Real Estate Unit", REAL_ESTATE_UNIT_DEFAULTS_SCRIPT)
+    for doctype in ("Real Estate Project", "Lead Interest"):
+        ensure_client_script(doctype + " Delivery Month", doctype, UNIT_DEPENDENT_SELECTORS_SCRIPT +
+            "frappe.ui.form.on(" + json.dumps(doctype) + ", {refresh(frm) {bindDeliveryMonthControls(frm);}});")
     ensure_client_script("CRM Lead Real Estate Validation and Unit Assignment", "CRM Lead", CRM_LEAD_PHONE_AND_ASSIGN_SCRIPT)
 
 
@@ -947,9 +951,28 @@ def ensure_client_script(script_name, dt, script):
 
 
 UNIT_DEPENDENT_SELECTORS_SCRIPT = r"""
+// Month-only delivery control. Exact contract/agreement/appointment dates are untouched.
+function bindDeliveryMonthControls(form) {
+    const names = ['delivery_date', 'requested_delivery_date', 'preferred_delivery_date'];
+    names.forEach((name) => {
+        const field = (form.fields_dict || {})[name];
+        if (!field || !field.$input?.attr) return;
+        const raw = (form.doc || form.get_values?.(true) || {})[name] || '';
+        field.$input.attr({type: 'month', min: '0001-01', max: '9999-12'});
+        field.$input.val(String(raw).slice(0, 7));
+        // Do not write a default day back merely because an old row was opened.
+        field.$input.off('change.deliveryMonth').on('change.deliveryMonth', () => {
+            const value = field.$input.val() || null;
+            if (form.set_value) form.set_value(name, value);
+            else field.set_value(value);
+        });
+    });
+}
+
 // One physical type and location per Unit. The same dependency rules apply to
 // Desk Unit and guided Owner intake; the server remains the final authority.
 function bindUnitSelectors(form, ownerIntake = false) {
+    bindDeliveryMonthControls(form);
     const token = Symbol();
     const boundDoc = form.doc;
     form._unitSelectorsToken = token;
@@ -1127,6 +1150,37 @@ function bindUnitSelectors(form, ownerIntake = false) {
             if (df.hidden) property(field, 'reqd', false);
         });
         hidden.forEach((field) => property(field, 'reqd', false));
+        property('listing_purpose', 'hidden', false);
+        property('listing_purpose', 'reqd', true);
+        property('listing_purpose', 'read_only', !newDraft && doc.status !== 'Available');
+        const purpose = doc.listing_purpose || '';
+        const sale = ['For Sale', 'For Sale or Rent'].includes(purpose);
+        const rent = ['For Rent', 'For Sale or Rent'].includes(purpose);
+        ['paid', 'remaining', 'over_price', 'over_type', 'maintenance_included', 'paid_maintenance', 'remaining_maintenance', 'total_selling_price'].forEach((key) => property(key, 'hidden', !sale));
+        ['rental_monthly_rate', 'rental_daily_rate'].forEach((key) => property(key, 'hidden', !rent));
+        const purposeControl = control('listing_purpose');
+        if (purposeControl?.$wrapper && typeof purposeControl.$wrapper.find === 'function' && typeof $ === 'function') {
+            let choices = purposeControl.$wrapper.find('.owner-purpose-choices');
+            if (!choices.length) {
+                choices = $('<div class="owner-purpose-choices" style="display:flex;gap:16px;margin-top:8px"></div>');
+                ['Sale', 'Rent'].forEach((label) => {
+                    const input = $('<input type="checkbox">').attr('data-side', label);
+                    $('<label></label>').append(input).append(document.createTextNode(' ' + __(label))).appendTo(choices);
+                    input.on('change', () => {
+                        const current = values().listing_purpose;
+                        let saleSelected = ['For Sale', 'For Sale or Rent'].includes(current);
+                        let rentSelected = ['For Rent', 'For Sale or Rent'].includes(current);
+                        if (label === 'Sale') saleSelected = input.prop('checked');
+                        else rentSelected = input.prop('checked');
+                        form.set_value('listing_purpose', saleSelected && rentSelected ? 'For Sale or Rent' : saleSelected ? 'For Sale' : rentSelected ? 'For Rent' : '');
+                        applyPolicy();
+                    });
+                });
+                choices.appendTo(purposeControl.$wrapper);
+            }
+            choices.find('[data-side="Sale"]').prop('checked', sale).prop('disabled', !newDraft && doc.status !== 'Available');
+            choices.find('[data-side="Rent"]').prop('checked', rent).prop('disabled', (!newDraft && doc.status !== 'Available') || (!rent && (doc.inventory_type !== 'Resale' || !doc.owner_lead || schema?.market?.resale_rent === false)));
+        }
         property('status', 'read_only', true);
         displayPolicy();
         // Hiding never clears saved values, including historical Land links.
@@ -1334,6 +1388,7 @@ function bindUnitSelectors(form, ownerIntake = false) {
     if (ownerIntake) {
         Object.entries(handlers).forEach(([field, handler]) => { if (control(field)) control(field).df.onchange = handler; });
     }
+    handlers.listing_purpose = tracked(async () => applyPolicy());
     handlers.isCurrent = isCurrent;
     handlers.applyPolicy = applyPolicy;
     handlers.retry = handlers.physical_unit_type;
@@ -1353,9 +1408,11 @@ function bindUnitSelectors(form, ownerIntake = false) {
 REAL_ESTATE_UNIT_DEFAULTS_SCRIPT = UNIT_DEPENDENT_SELECTORS_SCRIPT + r"""
 frappe.ui.form.on('Real Estate Unit', {
     onload(frm) { bindUnitSelectors(frm); },
+    listing_purpose(frm) { frm._unitSelectors?.applyPolicy(); },
     refresh(frm) {
         if (!frm._unitSelectors?.isCurrent()) bindUnitSelectors(frm);
         frm._unitSelectors?.applyPolicy();
+        bindDeliveryMonthControls(frm);
         if (frm.add_custom_button) frm.add_custom_button(__('Retry Field Settings'), () => frm._unitSelectors.retry());
         frm.set_df_property('status', 'read_only', 1);
         // Existing ownership is immutable; a first assignment remains possible.
@@ -1453,6 +1510,7 @@ frappe.ui.form.on('CRM Lead', {
                             if (fieldname === 'owner_lead') Object.assign(field, { default: lead, read_only: 1 });
                             if (fieldname === 'inventory_type') Object.assign(field, { default: 'Resale', read_only: 1 });
                             if (fieldname === 'pricing_method') field.default = 'Owner Price';
+                            if (fieldname === 'listing_purpose') Object.assign(field, {default: ({Rent: 'For Rent', 'Sell or Rent': 'For Sale or Rent'})[frm.doc.owner_intent] || 'For Sale', reqd: 1, hidden: 0, read_only: 0});
                             if (['bedrooms', 'bathrooms'].includes(fieldname)) delete field.default;
                             fields.push(field);
                         });
@@ -1527,7 +1585,7 @@ frappe.ui.form.on('CRM Lead', {
 
 def retired_layout_fields(doctype):
     if doctype == "Real Estate Unit":
-        return {"listing_purpose"}
+        return set()
     if doctype == "CRM Lead":
         return set(LEGACY_LEAD_PREFERENCE_FIELDS)
     return set()
@@ -1734,7 +1792,7 @@ def apply_december_layout_contract():
         meta = frappe.get_meta("Real Estate Unit")
         if meta.has_field("listing_purpose"):
             for property_name in ("hidden", "read_only", "in_list_view", "in_standard_filter", "in_filter", "in_global_search"):
-                make_property_setter("Real Estate Unit", "listing_purpose", property_name, "1" if property_name in ("hidden", "read_only") else "0", "Check")
+                make_property_setter("Real Estate Unit", "listing_purpose", property_name, "0" if property_name in ("hidden", "read_only") else "1", "Check")
         if meta.has_field("status"):
             make_property_setter("Real Estate Unit", "status", "read_only", "1", "Check")
         if meta.has_field("unit_number"):

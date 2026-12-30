@@ -91,7 +91,9 @@ class FormPolicyTest(unittest.TestCase):
 
     def test_no_config_no_invented_fields_or_master_reads(self):
         self.assertEqual(
-            self.p.get_form_schema("Interest"), {"revision": "r1", "fields": {}, "type_settings": []}
+            self.p.get_form_schema("Interest"), {"revision": "r1", "fields": {}, "type_settings": [],
+                "market": {"buy_scope": "Both", "resale_rent": True, "independent_pricing": True,
+                           "evidence_review": "Agent", "handover_mode": "Confirmed"}}
         )
         self.assertFalse(self.queries)
 
@@ -222,6 +224,24 @@ class FormPolicyTest(unittest.TestCase):
         self.assertTrue(self.p._present("bedrooms", 0, {"room_counts_confirmed": 1}))
         for val in (None, "", 0, "0.0", -1, "Infinity", "NaN"):
             self.assertFalse(self.p._present("bua", val, {}))
+
+    def test_market_settings_versioning_restore_and_invalid_values(self):
+        self.fake.session.user = "Administrator"
+        self.fake.clear_document_cache = lambda *_: None
+        self.doc.save = lambda **_: None
+        self.p._locked_settings = lambda: self.doc
+        self.p._catalog = lambda: self.catalog
+        prior = self.p.get_configuration()
+        policy = {**prior["market"], "handover_mode": "Calendar", "resale_rent": False}
+        published = self.p.save_configuration([], "r1", json.dumps(policy))
+        self.assertEqual(self.p.get_form_schema("Interest")["market"], policy)
+        self.assertNotEqual(published["revision"], "r1")
+        with self.assertRaises(ValueError):
+            self.p.save_configuration([], "r1", policy)
+        self.assertEqual(self.p.restore_configuration(published["revision"])["market"], prior["market"])
+        for invalid in [{"buy_scope": "Rent"}, {"resale_rent": 1}, {"handover_mode": ""}, {"other": True}]:
+            with self.assertRaises(ValueError):
+                self.p.normalize_market(invalid)
 
     def test_settings_single_has_no_generic_write_or_import(self):
         path = APP / "real_estate_crm_customs/doctype/real_estate_crm_settings/real_estate_crm_settings.json"

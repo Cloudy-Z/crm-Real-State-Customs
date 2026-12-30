@@ -66,6 +66,8 @@ class FakeDB:
                     return False
                 if op == "in" and actual not in value:
                     return False
+                if op == "not in" and actual in value:
+                    return False
             elif actual != expected:
                 return False
         return True
@@ -150,7 +152,10 @@ class Harness:
             def execute(self, **kwargs):
                 return f"SELECT name FROM `tab{self.doctype}` WHERE owner='authorized'"
         dbquery.DatabaseQuery = DatabaseQuery
+        market = types.ModuleType("real_estate_crm_customs.market_policy")
+        market.market_rules = lambda: {"buy_scope": "Both", "resale_rent": True}
         self.modules = {"frappe": f, "frappe.utils": utilities, "frappe.model.db_query": dbquery,
+                        "real_estate_crm_customs.market_policy": market,
                         "real_estate_crm_customs.api": api,
                         "real_estate_crm_customs.inventory_readiness": readiness,
                         "real_estate_crm_customs.preference_policy": self.policy}
@@ -357,7 +362,7 @@ class ReverseMatchingBehaviorTests(unittest.TestCase):
 
     def test_already_linked_same_buyer_and_deal_is_excluded(self):
         unit, request = self.h.unit(), self.h.request()
-        self.h.add("Lead Interest", "LINKED", lead="BUYER", record_type="Inventory Unit", unit=unit.name, deal_type="Buy")
+        self.h.add("Lead Interest", "LINKED", lead="BUYER", record_type="Inventory Unit", unit=unit.name, deal_type="Buy", is_active=1, workflow_status="Matched")
         self.assertIsNone(self.m._evaluate(request, unit))
 
     def test_permissions_filter_list_count_and_generic_document_access_on_all_sides(self):

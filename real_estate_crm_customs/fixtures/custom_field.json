@@ -392,5 +392,6 @@
   "read_only": 1,
   "in_list_view": 0,
   "in_standard_filter": 0
- }
+ },
+ {"doctype": "Custom Field", "dt": "CRM Lead", "fieldname": "preferred_delivery_month", "label": "Latest Acceptable Delivery Month Index", "fieldtype": "Data", "insert_after": "preferred_delivery_date", "hidden": 1, "read_only": 1, "search_index": 1, "name": "CRM Lead-preferred_delivery_month"}
 ]

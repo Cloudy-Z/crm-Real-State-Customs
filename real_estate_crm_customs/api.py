@@ -6,6 +6,7 @@ Gated workflow: Fresh Lead → Call/WhatsApp → Call Log → Interest → Next 
 import html
 import json
 import urllib.parse
+from real_estate_crm_customs.delivery_policy import within_delivery_deadline
 from difflib import SequenceMatcher
 
 import frappe
@@ -227,6 +228,7 @@ IDEAL_STAGE_DAYS = {
     LEAD_STATUS_NEW: 0,
     LEAD_STATUS_FRESH: 0,
     LEAD_STATUS_REQUESTED: 1,
+    "Matched": 1,
     LEAD_STATUS_OFFER_SENT: 2,
     LEAD_STATUS_NEGOTIATING: 4,
     LEAD_STATUS_CLOSING: 7,
@@ -258,6 +260,11 @@ def guard_crm_lead_workflow(doc, method=None):
     """Prevent agent-side manual status changes and direct child-row deletion."""
     _enforce_canonical_party_role(doc)
     if doc.is_new():
+        # Never accept a client-supplied commercial stage as the immutable origin.
+        doc.workflow_origin_status = (
+            doc.get("status") if doc.get("status") in ("New", "Fresh Lead")
+            else ("Fresh Lead" if doc.get("source") else "New")
+        )
         if doc.get("interested_in_units") and not creation_context_active():
             frappe.throw(_("Create Interests only through the workflow action form."), frappe.PermissionError)
         return
@@ -266,6 +273,8 @@ def guard_crm_lead_workflow(doc, method=None):
     if not previous:
         return
 
+    if previous.get("workflow_origin_status") != doc.get("workflow_origin_status"):
+        frappe.throw(_("Lead origin is managed by the workflow."), frappe.PermissionError)
     previous_role = _normalize_party_role(previous.get("party_type"))
     current_role = doc.get("party_type")
 
@@ -551,6 +560,56 @@ def _site_currency():
     return frappe.defaults.get_global_default("currency") or None
 
 
+def _default_buy_scope():
+    from real_estate_crm_customs.market_policy import market_rules
+    return market_rules().get("buy_scope") or "Both"
+
+
+def _saved_request_matching_payload(request):
+    """Canonical saved constraints, including source-limited historical requests."""
+    from real_estate_crm_customs.preference_policy import choices, requested_min_beds
+    mappings = {
+        "preferred_destination": "requested_destination", "preferred_unit_category": "requested_unit_category",
+        "preferred_unit_type": "requested_unit_type", "preferred_compound": "requested_project",
+        "preferred_developer": "requested_developer", "preferred_finishing_type": "requested_finishing_type",
+        "preferred_delivery_date": "requested_delivery_date", "budget_currency": "budget_currency",
+        "international_type": "international_type", "international_country": "international_country",
+    }
+    data = {key: request.get(field) for key, field in mappings.items()}
+    data.update({"interest_category": request.get("category"), "deal_type": request.get("deal_type") or "Buy",
+        "inventory_search_scope": request.get("inventory_search_scope") or (
+            request.get("category") if request.get("category") in ("Resale", "Primary") else "Both"),
+        "type_choices": choices(request, "type"), "place_choices": choices(request, "place"),
+        "min_beds": requested_min_beds(request), "nanny": request.get("requested_nanny") or "Any"})
+    for key, field in (("buyer_budget", "requested_budget"), ("rent_budget", "requested_rent_budget"),
+        ("down_payment_budget", "requested_down_payment_budget"),
+        ("monthly_installment_budget", "requested_monthly_installment_budget")):
+        data[key] = requirement_amount(request, field)
+    return data
+
+
+def _lock_saved_request_matching_payload(request, submitted):
+    """Matching is not an amendment. Explicit edits use the unlocked edit API."""
+    saved = _saved_request_matching_payload(request)
+    incoming = {key: value for key, value in submitted.items() if key in saved}
+    # Scalar overrides cannot be masked by an inherited authoritative choice list.
+    working = {**saved, **incoming}
+    for key, fields in (("type_choices", ("preferred_unit_category", "preferred_unit_type")),
+                        ("place_choices", ("preferred_destination", "preferred_compound", "preferred_developer"))):
+        if key not in incoming and any(field in incoming for field in fields):
+            working.pop(key, None)
+    try:
+        before = requirement_snapshot(saved, currency=_site_currency())
+        after = requirement_snapshot(working, currency=_site_currency())
+        _validate_requirement_relations(before)
+        _validate_requirement_relations(after)
+    except RequirementError as exc:
+        frappe.throw(str(exc), frappe.ValidationError)
+    if (before != after or incoming.get("interest_category", saved["interest_category"]) != saved["interest_category"]):
+        frappe.throw(_("Saved request criteria are locked while matching. Edit the unlocked request first, then match again."))
+    return {**submitted, **saved}
+
+
 def _assert_inventory_read_permission(unit):
     if not frappe.has_permission("Real Estate Unit", ptype="read", doc=unit):
         frappe.throw(_("You cannot read this Unit."), frappe.PermissionError)
@@ -618,7 +677,8 @@ def get_requirement_compounds(destination, developer=None):
 def _apply_interest_payload(doc, interest_data, require_inventory_requirements=False, apply_status=True):
     """Build independent row snapshots; never overwrite Lead defaults or older Interests."""
     interest_data = _parse_json_object(interest_data, _("Interest"))
-    category = interest_data.get("interest_category")
+    category = interest_data.get("interest_category") or "Resale"
+    interest_data = {**interest_data, "interest_category": category}
     if category == "Rent":
         if interest_data.get("deal_type") not in (None, "", "Rent"):
             frappe.throw(_("Rent inventory requires Category Rent."))
@@ -626,7 +686,9 @@ def _apply_interest_payload(doc, interest_data, require_inventory_requirements=F
         category = "Resale"
     if category not in ("Resale", "Primary", "Brokerage Request", "International"):
         frappe.throw(_("Please select a valid interest category."))
-    units = _parse_json_list(interest_data.get("units"))
+    if not interest_data.get("inventory_search_scope") and category != "International":
+        interest_data["inventory_search_scope"] = _default_buy_scope()
+    units = list(dict.fromkeys(_parse_json_list(interest_data.get("units"))))
     requested = bool(_to_int(interest_data.get("requested_unit")))
     if requested and units:
         frappe.throw(_("Choose inventory units or Requested Unit, not both."))
@@ -658,9 +720,16 @@ def _apply_interest_payload(doc, interest_data, require_inventory_requirements=F
     existing_names, existing_units = [], set()
     if units:
         existing = frappe.get_all("Lead Interest", filters={"lead": doc.name, "record_type": "Inventory Unit",
-            "unit": ["in", units], "is_active": 1}, fields=["name", "unit"])
+            "unit": ["in", units], "is_active": 1,
+            "workflow_status": ["not in", ["Rejected", "Superseded", "Fulfilled", "Cancelled", "Closed Won"]]},
+            fields=["name", "unit", "deal_type"])
+        existing = [row for row in existing if (row.get("deal_type") or "Buy") == snapshot["deal_type"]]
         existing_names = [row.name for row in existing]
         existing_units = {row.unit for row in existing}
+    if snapshot["deal_type"] == "Rent":
+        from real_estate_crm_customs.market_policy import market_rules
+        if not market_rules().get("resale_rent", True):
+            frappe.throw(_("New rental matching is disabled by the market policy."))
     values = []
     allowed_categories = _inventory_categories(snapshot["inventory_search_scope"], category, snapshot.get("deal_type"))
     deal_listings = listing_purposes_for_deal(snapshot.get("deal_type"))
@@ -930,7 +999,7 @@ def assign_property_unit_to_seller(lead, unit):
     return assign_property_unit_to_owner(lead, unit)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def release_rented_unit(unit, note=None):
     """Return a leased Unit to the market after its lease ends (manager action).
 
@@ -955,6 +1024,7 @@ def release_rented_unit(unit, note=None):
         # Do not silently relist a Unit when its lease ends. The Owner must
         # validate availability before Buyer Smart Match sees it again.
         if unit_doc.get("owner_lead"):
+            unit_doc.reentry_hold = 1
             unit_doc.listing_status = "Verification Due"
             unit_doc.listing_status_reason = _("Lease ended; Owner availability confirmation is required before relisting.")
             unit_doc.next_verification_due = nowdate()
@@ -1141,15 +1211,11 @@ def get_lead_linked_units(lead):
 
 
 def _effective_unit_price(unit, deal_type=None):
-    """Comparable price for matching: monthly-equivalent rent or the actual selling price for a purchase."""
+    """Comparable confirmed monthly rent or actual selling price; never estimate a quote."""
     if deal_type == "Rent":
         monthly = unit.get("rental_monthly_rate")
         if monthly not in (None, "") and float(monthly or 0) > 0:
             return float(monthly), "Monthly Rent"
-        daily = unit.get("rental_daily_rate")
-        if daily not in (None, "") and float(daily or 0) > 0:
-            # Daily-only rentals are compared on an estimated 30-day month.
-            return float(daily) * 30, "Daily Rent x 30"
         return None, None
     selling_price = unit.get("total_selling_price")
     if selling_price not in (None, "") and float(selling_price or 0) > 0:
@@ -1220,8 +1286,13 @@ def get_available_units_for_selection(
     physical_unit_type = physical_unit_type or unit_type
     from real_estate_crm_customs.requirement_policy import deal_type as _normalize_deal_type
     try:
-        deal_type = _normalize_deal_type(deal_type)
-        categories = _inventory_categories(inventory_search_scope, interest_category, deal_type)
+        deal_type = _normalize_deal_type(deal_type, interest_category)
+        if deal_type == "Rent":
+            from real_estate_crm_customs.market_policy import market_rules
+            if not market_rules().get("resale_rent", True):
+                return []
+        categories = _inventory_categories(inventory_search_scope or (
+            "International" if interest_category == "International" else _default_buy_scope()), interest_category, deal_type)
     except RequirementError as exc:
         frappe.throw(str(exc))
     filters = {
@@ -1291,6 +1362,9 @@ def get_available_units_for_selection(
         "finishing_type",
         "delivery_status",
         "delivery_date",
+        "delivery_month",
+        "delivery_timing_status",
+        "handover_confirmed",
         "status",
         "total_selling_price",
         "total_gross",
@@ -1341,12 +1415,15 @@ def get_available_units_for_selection(
     if lead_doc:
         if not _standalone_interests_available():
             already_linked.update(row.unit for row in (lead_doc.get("interested_in_units") or [])
-                if row.unit and row.unit != allowed_existing and row.get("unit_interest_status") != "Lost Interest")
+                if row.unit and row.unit != allowed_existing and row.get("unit_interest_status") != "Lost Interest"
+                and (row.get("deal_type") or "Buy") == deal_type)
         if _standalone_interests_available():
             already_linked.update(
                 row.unit
                 for row in _get_standalone_interests(lead_doc.name, include_closed=False)
                 if row.unit and row.unit != allowed_existing
+                and (row.get("deal_type") or "Buy") == deal_type
+                and row.get("workflow_status") not in ("Rejected", "Superseded", "Fulfilled", "Cancelled", "Closed Won")
             )
     from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
     from real_estate_crm_customs.preference_policy import evaluate_candidate, validate_preferences, minimum_beds, nanny_preference
@@ -1506,10 +1583,13 @@ def _lead_property_match_profile(lead_doc, interest_category=None, interest=None
         profile = frappe._dict({"destination": lead_doc.get("preferred_destination"),
             "unit_type": lead_doc.get("preferred_unit_type"), "developer": lead_doc.get("preferred_developer"),
             "project": lead_doc.get("preferred_compound"), "finishing_type": lead_doc.get("preferred_finishing_type"),
-            "budget": lead_doc.get("buyer_budget"), "source": "Lead Defaults"})
+            # Frappe Currency returns 0.0 for blank legacy Lead defaults. Only
+            # explicit filter values and versioned Interest amounts can prove zero.
+            "budget": lead_doc.get("buyer_budget") or None, "source": "Lead Defaults"})
     profile.budget_currency = profile.get("budget_currency") or _site_currency()
     profile.deal_type = profile.get("deal_type") or "Buy"
-    profile.inventory_search_scope = profile.get("inventory_search_scope") or interest_category
+    profile.inventory_search_scope = profile.get("inventory_search_scope") or (
+        scoped.get("category") if scoped and scoped.get("category") in ("Resale", "Primary") else _default_buy_scope())
     profile.location = profile.get("destination")
     profile.budget_min = None
     profile.criteria_count = sum(profile.get(key) not in (None, "") for key in mappings)
@@ -1660,7 +1740,7 @@ def _score_property_match(unit, profile):
         actual_date = unit.get("delivery_date")
         if not actual_date:
             gaps.append(_("Delivery date comparison unavailable"))
-        elif str(actual_date) <= str(profile.delivery_date):
+        elif within_delivery_deadline(actual_date, profile.delivery_date):
             weighted_score += 12
             reasons.append(_("Delivery within requested deadline"))
         else:
@@ -1694,6 +1774,25 @@ def get_smart_matched_units(lead, interest_category="Resale", interest=None, sea
     _validate_buyer_lead(lead_doc)
     if interest_category == "Rent":
         interest_category, deal_type = "Resale", "Rent"
+    if interest:
+        saved_request = _get_standalone_interest(lead, interest)
+        if not frappe.has_permission("Lead Interest", ptype="read", doc=saved_request):
+            frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
+        if saved_request.get("workflow_status") == "Requested" and saved_request.get("is_active"):
+            overrides = {key: value for key, value in {
+                "preferred_destination": destination, "preferred_compound": project, "preferred_developer": developer,
+                "preferred_unit_category": unit_category, "preferred_unit_type": physical_unit_type if physical_unit_type is not None else unit_type,
+                "preferred_finishing_type": finishing_type, "preferred_delivery_date": delivery_date,
+                "buyer_budget": max_price if (deal_type or saved_request.get("deal_type") or "Buy") != "Rent" else None,
+                "rent_budget": (max_price if max_price is not None and
+                    (deal_type or saved_request.get("deal_type")) == "Rent" else rent_budget),
+                "down_payment_budget": down_payment_budget,
+                "monthly_installment_budget": monthly_installment_budget, "budget_currency": budget_currency,
+                "inventory_search_scope": inventory_search_scope, "deal_type": deal_type,
+                "type_choices": type_choices, "place_choices": place_choices, "min_beds": min_beds, "nanny": nanny,
+                "international_type": international_type, "international_country": international_country,
+            }.items() if value is not None}
+            _lock_saved_request_matching_payload(saved_request, overrides)
     strict = bool(_to_int(strict_filters))
     profile = _apply_match_profile_overrides(_lead_property_match_profile(lead_doc, interest_category, interest),
         project=project, developer=developer, destination=destination, location=location,
@@ -1747,7 +1846,7 @@ def get_smart_matched_units(lead, interest_category="Resale", interest=None, sea
             profile[key] = _requirement_money(value, key)
         profile.delivery_date = _requirement_date(delivery_date if delivery_date is not None else profile.get("delivery_date"))
         profile.inventory_search_scope = "Resale" if renting else (
-            inventory_search_scope or profile.get("inventory_search_scope") or profile.interest_category)
+            inventory_search_scope or profile.get("inventory_search_scope") or _default_buy_scope())
         if profile.interest_category == "International":
             profile.inventory_search_scope = "International"
         _inventory_categories(profile.inventory_search_scope, profile.interest_category, profile.deal_type)
@@ -1804,13 +1903,13 @@ def get_smart_matched_units(lead, interest_category="Resale", interest=None, sea
             "down_payment": "Unknown financing" if profile.get("down_payment_budget") is not None else "Not specified",
             "monthly_installment": "Unknown financing" if profile.get("monthly_installment_budget") is not None else "Not specified",
             "delivery": "Not specified" if not deadline else "Unknown" if not unit.get("delivery_date") else (
-                "Within deadline" if str(unit.delivery_date) <= deadline else "Later than requested"),
+                "Within deadline" if within_delivery_deadline(unit.delivery_date, deadline) else "Later than requested"),
         }
         if strict and (profile.get("down_payment_budget") is not None or profile.get("monthly_installment_budget") is not None):
             continue  # Missing verified payment facts cannot satisfy an Exact finance constraint.
         if strict and profile.budget is not None and not unit.price_comparison_available:
             continue
-        if strict and deadline and (not unit.get("delivery_date") or str(unit.delivery_date) > deadline):
+        if strict and deadline and not within_delivery_deadline(unit.get("delivery_date"), deadline):
             continue
         unit.match_score, unit.match_level, unit.match_reasons, unit.match_gaps = _score_property_match(unit, profile)
         result.append(unit)
@@ -1928,7 +2027,8 @@ def update_interest_record(lead, row_name, interest_data):
         "preferred_delivery_date": row.get("requested_delivery_date"),
         "preferred_compound": row.get("requested_project"), "preferred_developer": row.get("requested_developer"),
         "preferred_finishing_type": row.get("requested_finishing_type"),
-        "inventory_search_scope": row.get("inventory_search_scope"), "budget_currency": row.get("budget_currency"),
+        "inventory_search_scope": row.get("inventory_search_scope") or (
+            row.category if row.category in ("Resale", "Primary") else "Both"), "budget_currency": row.get("budget_currency"),
         "international_type": row.get("international_type"), "international_country": row.get("international_country"),
     }
     for key, scalar_fields in (("type_choices", ("preferred_unit_category", "preferred_unit_type")),
@@ -2329,12 +2429,36 @@ def _assert_action_is_current(action):
 
 
 def _set_action_event_state(action, event_status=None):
-    if not action.get("event") or not frappe.db.exists("Event", action.event):
+    # Recover a legacy projection only by its exact action marker and Owner participant.
+    if not action.get("owner_event") and action.get("seller_lead"):
+        _link_existing_owner_action_event(action)
+    # Both calendar projections belong to this action, never to another appointment.
+    for event_name in dict.fromkeys(filter(None, (action.get("event"), action.get("owner_event")))):
+        if not frappe.db.exists("Event", event_name):
+            continue
+        event = frappe.get_doc("Event", event_name)
+        if event_status:
+            event.status = event_status
+        event.save(ignore_permissions=True)
+
+
+def _link_existing_owner_action_event(action):
+    if not action.get("scheduled_start"):
         return
-    event = frappe.get_doc("Event", action.event)
-    if event_status:
-        event.status = event_status
-    event.save(ignore_permissions=True)
+    matches = frappe.get_all("Event", filters={
+        "description": ["like", "%Action: {0}".format(action.name)],
+        "starts_on": action.scheduled_start,
+    }, fields=["name"], limit_page_length=0)
+    for candidate in matches:
+        event = frappe.get_doc("Event", candidate.name)
+        if not str(event.get("description") or "").endswith("Action: {0}".format(action.name)):
+            continue
+        if any(row.get("reference_doctype") == "CRM Lead"
+            and row.get("reference_docname") == action.seller_lead
+            for row in event.get("event_participants") or []):
+            action.owner_event = event.name
+            action.save(ignore_permissions=True)
+            return
 
 
 def _transition_action_to_due(action):
@@ -2484,9 +2608,12 @@ def _allowed_interest_action_definitions(interest):
 def _current_workflow_snapshot(lead_doc):
     if _standalone_interests_available():
         interests = _get_standalone_interests(lead_doc.name, include_closed=True)
+        from real_estate_crm_customs.interest_workflow import _has_closed_won_evidence
+
         active = [row for row in interests if row.is_active]
         return {
-            "closed_won_count": sum(row.workflow_status == "Closed Won" and bool(row.get("contract_reference")) and bool(row.get("contract_signed_date")) for row in interests),
+            "closed_won_count": sum(_has_closed_won_evidence(row) for row in interests),
+            "matched_count": sum(row.workflow_status == "Matched" for row in active),
             "closing_interest_count": sum(row.workflow_status == "Closing" for row in active),
             "active_interest_count": len(active),
             "sent_offer_count": len([
@@ -2650,16 +2777,18 @@ def _validate_action_interest_scope(lead_doc, action_type, purpose, row_names, u
 def _pipeline_target_from_facts(lead_doc):
     """Resolve the highest verified commercial milestone without relying on the last dialog."""
     facts = _current_workflow_snapshot(lead_doc)
-    if facts.get("closed_won_count"):
-        return LEAD_STATUS_CLOSED_WON
     if facts.get("closing_interest_count"):
         return LEAD_STATUS_CLOSING
     if facts["negotiating_interest_count"]:
         return LEAD_STATUS_NEGOTIATING
     if facts["sent_offer_count"]:
         return LEAD_STATUS_OFFER_SENT
+    if facts.get("matched_count"):
+        return "Matched"
     if facts["has_unmatched_request"]:
         return LEAD_STATUS_REQUESTED
+    if not facts.get("active_interest_count") and facts.get("closed_won_count"):
+        return LEAD_STATUS_CLOSED_WON
     return None
 
 
@@ -2744,6 +2873,7 @@ def _apply_pipeline_from_facts(lead_doc, action_label):
         LEAD_STATUS_NEW: 0,
         LEAD_STATUS_FRESH: 0,
         LEAD_STATUS_REQUESTED: 1,
+        "Matched": 1.5,
         LEAD_STATUS_OFFER_SENT: 2,
         LEAD_STATUS_NEGOTIATING: 3,
         LEAD_STATUS_CLOSING: 4,
@@ -2751,7 +2881,7 @@ def _apply_pipeline_from_facts(lead_doc, action_label):
     }
     # Fact recalculation may advance a milestone, but it must never erase a
     # later verified stage. Explicit rollback logic handles permitted reversals.
-    if stage_rank.get(lead_doc.get("status"), 0) > stage_rank.get(target, 0):
+    if lead_doc.get("status") != LEAD_STATUS_CLOSED_WON and stage_rank.get(lead_doc.get("status"), 0) > stage_rank.get(target, 0):
         return False
     return _set_lead_status(lead_doc, target, action_label)
 
@@ -2845,10 +2975,15 @@ def _create_action_execution(
     })
     if _standalone_interests_available():
         _append_action_scopes(action, normalized_rows, primary=normalized_rows[0] if len(normalized_rows) == 1 else None)
+    if rescheduling_showing:
+        original_stages = {scope.lead_interest: scope.status_before
+            for scope in (previous_action.get("interest_scopes") or [])}
+        for scope in action.get("interest_scopes") or []:
+            scope.status_before = original_stages.get(scope.lead_interest) or scope.status_before
     action.insert(ignore_permissions=True)
 
     if create_event and action_type == "Meeting" and purpose == "Owner Meeting" and unit and seller_lead:
-        _create_lead_event(
+        action.owner_event = _create_lead_event(
             seller_lead,
             _("Owner meeting scheduled for unit {0}").format(unit),
             scheduled_start,
@@ -2861,7 +2996,7 @@ def _create_action_execution(
 
     if action_type == "Showing" and unit:
         unit_doc = frappe.get_doc("Real Estate Unit", unit)
-        unit_doc.append("scheduled_showings", {
+        showing_row = unit_doc.append("scheduled_showings", {
             "showing_date": scheduled_start,
             "buyer_lead": lead_doc.name,
             "buyer_name": lead_doc.get("lead_name"),
@@ -2869,8 +3004,9 @@ def _create_action_execution(
             "status": "Scheduled",
         })
         unit_doc.save(ignore_permissions=True)
-        if seller_lead and frappe.db.exists("CRM Lead", seller_lead):
-            _create_lead_event(
+        action.unit_showing = showing_row.name
+        if create_event and seller_lead and frappe.db.exists("CRM Lead", seller_lead):
+            action.owner_event = _create_lead_event(
                 seller_lead,
                 _("Showing scheduled on your unit {0}").format(unit),
                 scheduled_start,
@@ -2878,6 +3014,8 @@ def _create_action_execution(
                 notes=_('Buyer: {0}; Action: {1}').format(lead_doc.get("lead_name") or lead_doc.name, action.name),
             )
 
+    if action.get("owner_event") or action.get("unit_showing"):
+        action.save(ignore_permissions=True)
     _add_lead_comment(lead_doc, _("Workflow action planned: {0} — {1}.").format(action_type, purpose or ""))
     return action
 
@@ -2891,6 +3029,7 @@ def _ensure_future_action_event(action, lead_doc):
     if get_datetime(action.scheduled_start) <= now_datetime():
         return action
     if action.get("event") and frappe.db.exists("Event", action.event):
+        _ensure_owner_action_event(action, lead_doc)
         return action
 
     action.event = _create_lead_event(
@@ -2904,7 +3043,26 @@ def _ensure_future_action_event(action, lead_doc):
         notes=_("Workflow action {0}").format(action.name),
     )
     action.save(ignore_permissions=True)
+    _ensure_owner_action_event(action, lead_doc)
     return action
+
+
+def _ensure_owner_action_event(action, lead_doc):
+    """Repair a missing linked Owner projection without touching either party's workflow."""
+    if not action.get("seller_lead") or not action.get("unit"):
+        return
+    if not (action.action_type == "Showing" or (action.action_type == "Meeting" and action.purpose == "Owner Meeting")):
+        return
+    if action.get("owner_event") and frappe.db.exists("Event", action.owner_event):
+        return
+    _link_existing_owner_action_event(action)
+    if action.get("owner_event") and frappe.db.exists("Event", action.owner_event):
+        return
+    action.owner_event = _create_lead_event(action.seller_lead,
+        _("{0} scheduled for unit {1}").format(action.action_type, action.unit),
+        action.scheduled_start, meeting_type=action.action_type,
+        notes=_("Buyer: {0}; Action: {1}").format(lead_doc.name, action.name))
+    action.save(ignore_permissions=True)
 
 
 def _interest_workboard(lead_doc):
@@ -3278,6 +3436,8 @@ def _has_live_sent_offer(lead_doc):
 def _next_action_is_required(lead_doc, action, payload):
     if payload.get("outcome") == "Rescheduled":
         return False
+    if action.action_type == "Call" and payload.get("contact_result") in ("Wrong Number", "Invalid / Disconnected"):
+        return False
     if action.action_type == "Call" and action.purpose == "Initial Qualification":
         return payload.get("contact_result") != "Answered" or payload.get("qualification") == "Interested"
     if _standalone_interests_available():
@@ -3411,7 +3571,7 @@ def _format_offer_price(value):
 
 
 def _prepare_offer_whatsapp_dispatch(lead_doc, row_names, dispatch_note):
-    """Build one offer message from authoritative unit data and record the dispatch."""
+    """Prepare a WhatsApp draft; opening a link is not evidence of sending."""
     phone = _lead_contact_number(lead_doc)
     if not phone:
         frappe.throw(_("Lead has no WhatsApp or mobile number for offer dispatch."))
@@ -3440,46 +3600,23 @@ def _prepare_offer_whatsapp_dispatch(lead_doc, row_names, dispatch_note):
         frappe.throw(_("Every offer Interest must link a valid inventory unit."))
 
     unit_names = [rows_by_name[name].unit for name in selected_names]
-    unit_rows = frappe.get_all(
-        "Real Estate Unit",
-        filters={"name": ["in", unit_names]},
-        fields=[
-            "name",
-            "unit_number",
-            "sku",
-            "project",
-            "destination",
-            "developer",
-            "inventory_type",
-            "physical_unit_type",
-            "unit_type",
-            "floor",
-            "bua",
-            "bedrooms",
-            "bathrooms",
-            "finishing_type",
-            "delivery_status",
-            "total_selling_price",
-            "total_gross",
-            "price",
-            "listing_purpose",
-            "rental_monthly_rate",
-            "rental_daily_rate",
-            "status",
-        ],
-        limit_page_length=max(len(unit_names), 1),
-    )
     from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
-    for name in unit_names:
+    locked_units = {}
+    for name in sorted(set(unit_names)):
         frappe.db.sql("SELECT `name` FROM `tabReal Estate Unit` WHERE `name` = %s FOR UPDATE", (name,))
         full_unit = frappe.get_doc("Real Estate Unit", name)
         _assert_inventory_read_permission(full_unit)
-        scoped_interest = rows_by_name[selected_names[unit_names.index(name)]]
-        if not frappe.has_permission("Lead Interest", ptype="read", doc=scoped_interest):
-            frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
-        if not unit_is_inventory_ready(full_unit, deal_type=scoped_interest.get("deal_type")):
-            frappe.throw(_("An unready Unit cannot be offered."))
-    units_by_name = {unit.name: unit for unit in unit_rows}
+        for scoped_interest in rows_by_name.values():
+            if scoped_interest.unit != name:
+                continue
+            if not frappe.has_permission("Lead Interest", ptype="read", doc=scoped_interest):
+                frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
+            if not unit_is_inventory_ready(full_unit, deal_type=scoped_interest.get("deal_type")):
+                frappe.throw(_("An unready Unit cannot be offered."))
+        locked_units[name] = full_unit
+    # Price and transaction label use the same locked snapshot as the readiness gate.
+    unit_rows = list(locked_units.values())
+    units_by_name = locked_units
     project_names = list({unit.project for unit in unit_rows if unit.project})
     projects_by_name = {}
     if project_names:
@@ -3512,11 +3649,15 @@ def _prepare_offer_whatsapp_dispatch(lead_doc, row_names, dispatch_note):
         effective_price, price_source = _effective_unit_price(unit, offer_deal)
         if offer_deal == "Rent":
             if unit.get("rental_monthly_rate"):
-                price_line = _("Monthly Rent: {0}").format(_format_offer_price(unit.rental_monthly_rate))
+                effective_price, price_source = unit.rental_monthly_rate, "rental_monthly_rate"
+                price_label = _("Monthly Rent")
             else:
-                price_line = _("Daily Rent: {0}").format(_format_offer_price(unit.get("rental_daily_rate")))
+                effective_price, price_source = unit.get("rental_daily_rate"), "rental_daily_rate"
+                price_label = _("Daily Rent")
+            price_line = "{0}: {1}".format(price_label, _format_offer_price(effective_price))
         else:
-            price_line = _("Total Gross: {0}").format(_format_offer_price(effective_price))
+            price_label = _("Total Selling Price")
+            price_line = "{0}: {1}".format(price_label, _format_offer_price(effective_price))
         message_lines.extend([
             "{0}. {1} — {2}".format(index, project_label, destination),
             " | ".join(filter(None, facts)),
@@ -3533,23 +3674,11 @@ def _prepare_offer_whatsapp_dispatch(lead_doc, row_names, dispatch_note):
             "location": destination,
             "price": effective_price,
             "price_source": price_source,
+            "price_label": price_label,
             "deal_type": offer_deal,
         })
 
     message = "\n".join(message_lines).strip()
-    communication = frappe.get_doc({
-        "doctype": "Communication",
-        "communication_type": "Communication",
-        "communication_medium": "Other",
-        "subject": _("WhatsApp Property Offer — {0} unit(s)").format(len(offer_units)),
-        "content": html.escape(message).replace("\n", "<br>"),
-        "reference_doctype": "CRM Lead",
-        "reference_name": lead_doc.name,
-        "sender": frappe.session.user,
-        "sent_or_received": "Sent",
-    })
-    communication.insert(ignore_permissions=True)
-
     clean_phone = "".join(character for character in str(phone) if character.isdigit())
     if not clean_phone:
         frappe.throw(_("Lead WhatsApp or mobile number is invalid."))
@@ -3559,11 +3688,26 @@ def _prepare_offer_whatsapp_dispatch(lead_doc, row_names, dispatch_note):
     )
     return {
         "channel": "WhatsApp",
-        "communication": communication.name,
+        "status": "Prepared",
+        "communication": None,
         "whatsapp_url": whatsapp_url,
         "message": message,
         "units": offer_units,
     }
+
+
+def _validate_prepared_offer_readiness(lead_doc, row_names):
+    """A draft does not bypass live permissions, availability or transaction eligibility."""
+    from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
+    interests = [_get_standalone_interest(lead_doc.name, name) for name in row_names]
+    for interest in sorted(interests, key=lambda row: row.unit or row.name):
+        frappe.db.sql("SELECT `name` FROM `tabReal Estate Unit` WHERE `name` = %s FOR UPDATE", (interest.unit,))
+        unit = frappe.get_doc("Real Estate Unit", interest.unit)
+        _assert_inventory_read_permission(unit)
+        if not frappe.has_permission("Lead Interest", ptype="read", doc=interest):
+            frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
+        if not unit_is_inventory_ready(unit, deal_type=interest.get("deal_type")):
+            frappe.throw(_("The prepared offer Unit is no longer commercially eligible. Cancel this draft and review availability."))
 
 
 def _apply_action_result_facts(lead_doc, action, payload):
@@ -3704,8 +3848,10 @@ def _apply_action_result_facts(lead_doc, action, payload):
             frappe.throw(_("Choose Select an Offer or Change Requirements."))
 
     elif action.action_type == "Send Offer":
-        if outcome != "Dispatched":
-            frappe.throw(_("An offer action can be completed only after successful dispatch."))
+        if outcome not in ("Prepared", "Dispatched"):
+            frappe.throw(_("Prepare the WhatsApp offer, then explicitly confirm it was sent."))
+        if outcome == "Dispatched" and not _to_int(payload.get("sent_confirmation")):
+            frappe.throw(_("Explicit agent confirmation is required; opening WhatsApp does not send an offer."))
         row_names = _result_interest_rows(lead_doc, action, payload, required=True)
         _validate_action_interest_scope(
             lead_doc,
@@ -3714,14 +3860,38 @@ def _apply_action_result_facts(lead_doc, action, payload):
             row_names,
             action.get("unit"),
         )
-        action_output["dispatch"] = _prepare_offer_whatsapp_dispatch(
-            lead_doc,
-            row_names,
-            result_note,
-        )
+        saved_result = _parse_json_object(action.get("result_data"), _("Saved action result"))
+        prepared = saved_result.get("prepared_dispatch")
+        if prepared and set(row_names) != {row["interest_row"] for row in prepared.get("units", [])}:
+            frappe.throw(_("Cancel this draft before changing its selected Interests."))
+        if outcome == "Dispatched" and (action.get("dispatch_status") != "Prepared" or not prepared):
+            frappe.throw(_("Prepare this offer before confirming it was sent."))
+        dispatch = dict(prepared or _prepare_offer_whatsapp_dispatch(lead_doc, row_names, result_note))
         payload["dispatch_channel"] = "WhatsApp"
-        payload["communication"] = action_output["dispatch"]["communication"]
-        _update_unit_outcomes(lead_doc, row_names, "Sent", action=action)
+        payload["prepared_dispatch"] = dispatch
+        if outcome == "Prepared":
+            action.dispatch_status = "Prepared"
+            action.dispatch_prepared_at = action.get("dispatch_prepared_at") or now_datetime()
+        else:
+            _validate_prepared_offer_readiness(lead_doc, row_names)
+            communication = frappe.get_doc({
+                "doctype": "Communication", "communication_type": "Communication",
+                "communication_medium": "Other", "sent_or_received": "Sent",
+                "subject": _("WhatsApp Property Offer — agent confirmed sent"),
+                "content": html.escape(dispatch["message"]).replace("\n", "<br>"),
+                "reference_doctype": "CRM Lead", "reference_name": lead_doc.name,
+                "sender": frappe.session.user,
+            })
+            communication.insert(ignore_permissions=True)
+            dispatch.update(status="Sent", communication=communication.name, evidence_source="Agent Confirmation")
+            payload["communication"] = communication.name
+            payload["dispatch_evidence_source"] = "Agent Confirmation"
+            action.dispatch_status = "Sent"
+            action.dispatch_confirmed_at = now_datetime()
+            action.dispatch_confirmed_by = frappe.session.user
+            action.dispatch_evidence_source = "Agent Confirmation"
+            _update_unit_outcomes(lead_doc, row_names, "Sent", action=action)
+        action_output["dispatch"] = dispatch
 
     elif action.action_type == "Negotiation Follow-up":
         if outcome not in ("Continuing", "Terms Changed", "Accepted", "Declined"):
@@ -3802,7 +3972,10 @@ def _sync_unit_showing_result(lead_doc, action, outcome, result_note=None):
     for row in unit_doc.get("scheduled_showings") or []:
         if row.get("buyer_lead") != lead_doc.name or row.get("status") != "Scheduled":
             continue
-        if str(row.get("showing_date")) != str(action.get("scheduled_start")):
+        if action.get("unit_showing"):
+            if row.name != action.unit_showing:
+                continue
+        elif get_datetime(row.get("showing_date")) != get_datetime(action.get("scheduled_start")):
             continue
         row.status = target_status
         if result_note:
@@ -3841,6 +4014,15 @@ def complete_lead_action(lead, action_name, result_data, client_request_id=None,
         action,
         result_data,
     )
+    if action.action_type == "Send Offer" and result_data.get("outcome") == "Prepared":
+        # Keep the current scope lock open until confirmation or cancellation.
+        action.workflow_status = "In Progress"
+        action.outcome = "Prepared"
+        action.result_data = json.dumps(result_data)
+        action.client_request_id = client_request_id
+        action.save(ignore_permissions=True)
+        return {"action": _serialize_action(action), "dispatch": action_output.get("dispatch"),
+            "context": get_lead_action_context(lead), "prepared": True}
     _validate_next_action_payload(lead_doc, action, result_data)
 
     outcome = result_data.get("outcome")
@@ -3855,7 +4037,10 @@ def complete_lead_action(lead, action_name, result_data, client_request_id=None,
     action.completed_by = frappe.session.user
     action.completed_at = now_datetime()
     action.client_request_id = client_request_id
+    if action.action_type == "Send Offer" and outcome == "Cancelled" and action.get("dispatch_status") == "Prepared":
+        action.dispatch_status = "Cancelled"
 
+    successor = None
     if outcome == "Rescheduled":
         reschedule_to = result_data.get("reschedule_to")
         if not reschedule_to:
@@ -3877,7 +4062,7 @@ def complete_lead_action(lead, action_name, result_data, client_request_id=None,
             allow_existing_required_action=True,
         )
         action.successor_action = successor.name
-    elif outcome in ("Cancelled", "Buyer No Show", "No Show"):
+    elif outcome in ("Cancelled", "Buyer No Show", "No Show", OWNER_UNAVAILABLE_OUTCOME, LEGACY_OWNER_UNAVAILABLE_OUTCOME):
         action.workflow_status = "Cancelled" if outcome == "Cancelled" else "Missed"
         _set_action_event_state(action, "Cancelled" if outcome == "Cancelled" else "Closed")
     else:
@@ -3891,7 +4076,6 @@ def complete_lead_action(lead, action_name, result_data, client_request_id=None,
     _add_lead_comment(lead_doc, _("Workflow action completed: {0} — {1}.").format(action.action_type, outcome or contact_result or "Completed"))
     _save_workflow_doc(lead_doc)
 
-    successor = None
     if next_action and outcome != "Rescheduled":
         next_type = next_action.get("action_type")
         next_purpose = next_action.get("purpose")
@@ -3949,65 +4133,33 @@ def cancel_lead_action(lead, action_name, reason, next_action=None):
     """Cancel a current action and, where qualification continues, atomically create its required successor."""
     if not reason:
         frappe.throw(_("Cancellation reason is mandatory."))
+    if isinstance(next_action, str):
+        next_action = json.loads(next_action)
+    return complete_lead_action(lead, action_name, {
+        "outcome": "Cancelled", "closed_reason": reason, "result_note": reason,
+        "next_action": next_action,
+    })
+
+
+@frappe.whitelist()
+def confirm_lead_offer_sent(lead, action_name, sent_confirmation=0, client_request_id=None, expected_modified=None):
+    """Record agent evidence only, never provider delivery or viewing evidence."""
     lead_doc = _get_lead_doc(lead)
     _validate_buyer_lead(lead_doc)
     _lock_lead_workflow(lead)
     action = _get_action_doc(action_name, lead)
-    _assert_action_is_current(action)
-    _ensure_action_not_completed(action)
-    if isinstance(next_action, str):
-        next_action = json.loads(next_action)
-    result_data = {"outcome": "Cancelled", "next_action": next_action}
-    if action.action_type == "Closing":
-        _apply_action_result_facts(lead_doc, action, result_data)
-    _validate_next_action_payload(lead_doc, action, result_data)
+    if action.action_type != "Send Offer":
+        frappe.throw(_("Only a prepared Send Offer action can be confirmed."))
+    if not _to_int(sent_confirmation):
+        frappe.throw(_("Confirm that you actually sent the prepared message in WhatsApp."))
+    if action.get("dispatch_status") == "Sent":
+        return {"action": _serialize_action(action), "context": get_lead_action_context(lead), "idempotent": True}
+    prepared = _parse_json_object(action.get("result_data"), _("Saved action result")).get("prepared_dispatch") or {}
+    return complete_lead_action(lead, action_name, {
+        "outcome": "Dispatched", "sent_confirmation": 1,
+        "interest_rows": [row["interest_row"] for row in prepared.get("units", [])],
+    }, client_request_id=client_request_id, expected_modified=expected_modified)
 
-    action.workflow_status = "Cancelled"
-    action.closed_reason = reason
-    action.completed_at = now_datetime()
-    action.completed_by = frappe.session.user
-    action.result_data = json.dumps(result_data)
-    action.save(ignore_permissions=True)
-    _set_action_event_state(action, "Cancelled")
-    _add_lead_comment(lead_doc, _("Workflow action cancelled: {0}. Reason: {1}").format(action.action_type, reason))
-
-    successor = None
-    if next_action:
-        successor = _create_action_execution(
-            lead_doc=lead_doc,
-            action_type=next_action.get("action_type"),
-            purpose=next_action.get("purpose"),
-            scheduled_start=next_action.get("scheduled_start"),
-            notes=next_action.get("notes"),
-            unit=next_action.get("unit"),
-            interest_rows=next_action.get("interest_rows"),
-            source_action=action.name,
-            is_required=1,
-            offer_origin_status=_action_offer_origin(
-                lead_doc,
-                next_action.get("action_type"),
-                next_action.get("purpose"),
-                action,
-            ),
-            allow_existing_required_action=True,
-            create_event=(
-                next_action.get("action_type") != "Add Interest"
-                and not bool(_to_int(next_action.get("execute_now")))
-            ),
-        )
-        _apply_planning_milestone(
-            lead_doc,
-            next_action.get("action_type"),
-            next_action.get("interest_rows"),
-            successor,
-        )
-        action.successor_action = successor.name
-        action.save(ignore_permissions=True)
-    return {
-        "action": _serialize_action(action),
-        "successor_action": _serialize_action(successor),
-        "context": get_lead_action_context(lead),
-    }
 
 
 @frappe.whitelist()
@@ -4047,13 +4199,19 @@ def _hydrate_bundle_action_scope(lead_doc, action_data):
         return action_data
     action_data = dict(action_data)
     selected_units = set(_parse_json_list(action_data.pop("units", None)))
+    selected_deal = action_data.pop("deal_type", None)
     identifiers = _parse_json_list(action_data.get("interest_rows"))
     if _standalone_interests_available():
         if selected_units and not identifiers:
             identifiers = [
                 row.name for row in _get_standalone_interests(lead_doc.name, include_closed=False)
-                if row.unit in selected_units
+                if row.unit in selected_units and (not selected_deal or (row.get("deal_type") or "Buy") == selected_deal)
             ]
+            if not selected_deal:
+                selected_rows = [_get_standalone_interest(lead_doc.name, name) for name in identifiers]
+                if any(len({row.get("deal_type") or "Buy" for row in selected_rows if row.unit == unit}) > 1
+                       for unit in selected_units):
+                    frappe.throw(_("Select the exact Buy or Rent Interest for this Unit."))
         action_data["interest_rows"] = _resolve_standalone_interest_names(
             lead_doc.name,
             identifiers,
@@ -4099,6 +4257,9 @@ def _bundle_idempotent_result(lead, client_request_id):
     return {
         "action": _serialize_action(action),
         "event": action.get("event"),
+        "dispatch": _parse_json_object(action.get("result_data"), _("Saved action result")).get("prepared_dispatch")
+            if action.get("dispatch_status") == "Prepared" else None,
+        "prepared": action.get("dispatch_status") == "Prepared",
         "context": get_lead_action_context(lead),
         "idempotent": True,
     }
@@ -4159,6 +4320,14 @@ def submit_lead_action_bundle(lead, bundle, client_request_id=None):
         frappe.throw(_("This action is already closed."))
     _assert_action_is_current(action)
 
+    # Cancellation must never demand, create, or amend the discarded requirement.
+    if result_data.get("outcome") == "Cancelled":
+        next_action = _parse_json_object(result_data.get("next_action"), _("Next action"))
+        if next_action:
+            result_data["next_action"] = _hydrate_bundle_action_scope(lead_doc, next_action)
+        return complete_lead_action(lead, action.name, result_data,
+            client_request_id=client_request_id, expected_modified=str(action.modified))
+
     decision = result_data.get("decision") or result_data.get("outcome")
     interest_allowed = (
         action.action_type == "Add Interest"
@@ -4178,8 +4347,10 @@ def submit_lead_action_bundle(lead, bundle, client_request_id=None):
         if len(source_names) != 1:
             frappe.throw(_("Match Requested Unit must target exactly one requested Interest."))
         matching_request = _get_standalone_interest(lead, source_names[0])
-        if matching_request.workflow_status != "Requested":
-            frappe.throw(_("Only a Requested Interest can be matched to inventory."))
+        if (matching_request.workflow_status != "Requested" or not matching_request.get("is_active")
+            or matching_request.get("unit") or matching_request.get("replacement_interest")
+            or matching_request.get("deletion_request_status")):
+            frappe.throw(_("Only an active open Requested Interest can be matched to inventory."))
         if not frappe.has_permission("Lead Interest", ptype="read", doc=matching_request):
             frappe.throw(_("You cannot read this Interest."), frappe.PermissionError)
         if not is_property_requirement(matching_request.category, matching_request.get("international_type")):
@@ -4197,7 +4368,8 @@ def submit_lead_action_bundle(lead, bundle, client_request_id=None):
         if not interest_allowed:
             frappe.throw(_("This action cannot change Lead interests."), frappe.PermissionError)
         if matching_request:
-            from real_estate_crm_customs.preference_policy import choices, requested_min_beds, evaluate_candidate
+            interest_data = _lock_saved_request_matching_payload(matching_request, interest_data)
+            from real_estate_crm_customs.preference_policy import evaluate_candidate
             from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
             for unit_name in sorted(_parse_json_list(interest_data.get("units"))):
                 frappe.db.sql("SELECT `name` FROM `tabReal Estate Unit` WHERE `name` = %s FOR UPDATE", (unit_name,))
@@ -4205,17 +4377,13 @@ def submit_lead_action_bundle(lead, bundle, client_request_id=None):
                 _assert_inventory_read_permission(candidate)
                 if not unit_is_inventory_ready(candidate, deal_type=matching_request.get("deal_type")):
                     frappe.throw(_("Selected Unit is no longer ready for this request."))
+                saved_scope = interest_data["inventory_search_scope"]
+                if candidate.get("inventory_type") not in _inventory_categories(
+                    saved_scope, matching_request.category, interest_data["deal_type"]):
+                    frappe.throw(_("Selected Unit is outside the saved request inventory scope."))
                 evaluation = evaluate_candidate(matching_request, candidate)
                 if not evaluation["eligible"]:
                     frappe.throw("; ".join(evaluation["gaps"]))
-            # Missing fields inherit the saved request; [] is an explicit override.
-            for key, value in (("type_choices", choices(matching_request, "type")),
-                ("place_choices", choices(matching_request, "place")), ("min_beds", requested_min_beds(matching_request)),
-                ("nanny", matching_request.get("requested_nanny") or "Any"),
-                ("international_type", matching_request.get("international_type")),
-                ("international_country", matching_request.get("international_country"))):
-                interest_data.setdefault(key, value)
-            interest_data["inventory_search_scope"] = interest_data.get("inventory_search_scope") or matching_request.get("inventory_search_scope") or matching_request.category
         applied_interest = _apply_interest_payload(
             lead_doc,
             interest_data,
@@ -4230,6 +4398,9 @@ def submit_lead_action_bundle(lead, bundle, client_request_id=None):
         with interest_creation_context("workflow"), interest_policy_source(matching_request):
             promoted_interest_names = _promote_applied_interest_rows(lead_doc, applied_interest)
         if matching_request:
+            result_data["matched_request"] = matching_request.name
+            result_data["fulfill_request"] = int(bool(_to_int(interest_data.get("fulfill_request"))))
+        if matching_request and _to_int(interest_data.get("fulfill_request")):
             if not promoted_interest_names:
                 frappe.throw(_("No standalone inventory Interest was created for the matched request."))
             _transition_standalone_interest(

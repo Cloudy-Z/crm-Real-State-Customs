@@ -38,6 +38,7 @@
   "requested_rent_budget",
   "requested_rent_budget_set",
   "requested_delivery_date",
+  "requested_delivery_month",
   "inventory_search_scope",
   "budget_currency",
   "requested_project",
@@ -238,10 +239,11 @@
   },
   {
    "fieldname": "requested_delivery_date",
-   "fieldtype": "Date",
-   "label": "Preferred Delivery Date",
-   "description": "Optional latest acceptable delivery date."
+   "fieldtype": "Data",
+   "label": "Latest Acceptable Delivery Month",
+   "description": "YYYY-MM; historical exact dates are retained."
   },
+  {"fieldname": "requested_delivery_month", "fieldtype": "Data", "label": "Latest Acceptable Delivery Month", "read_only": 1, "hidden": 1, "search_index": 1},
   {
    "fieldname": "inventory_search_scope",
    "fieldtype": "Select",
@@ -513,7 +515,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 14:00:00.000000",
+ "modified": "2026-12-29 20:29:00.000000",
  "modified_by": "Administrator",
  "module": "Real Estate CRM Customs",
  "name": "Lead Interest",

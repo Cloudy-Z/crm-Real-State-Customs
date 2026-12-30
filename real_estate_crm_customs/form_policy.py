@@ -9,6 +9,8 @@ from uuid import uuid4
 import frappe
 from frappe import _
 
+from real_estate_crm_customs.market_policy import market_rules, normalize_market
+
 SETTINGS = "Real Estate CRM Settings"
 UNIT = "Real Estate Unit"
 TYPE = "Real Estate Unit Type"
@@ -29,7 +31,7 @@ BUYER_FIELDS = {
     "developer": "Developer",
     "project": "Compound",
     "finishing_type": "Finishing Status",
-    "delivery_date": "Delivery Date",
+    "delivery_date": "Delivery Month",
     "min_beds": "No. of Beds",
     "nanny": "Nanny",
 }
@@ -200,6 +202,7 @@ def _configuration(doc):
         "rules": json.loads(doc.form_rules or "[]"),
         "previous_available": bool(doc.previous_rules),
         "catalog": _catalog(),
+        "market": market_rules(doc),
     }
 
 
@@ -215,18 +218,23 @@ def _locked_settings():
     return frappe.get_doc(SETTINGS, SETTINGS, for_update=True)
 
 
-def _publish(rules, expected_revision, restore=False):
+def _publish(rules, expected_revision, restore=False, market=None):
     _manager()
     doc = _locked_settings()
     if expected_revision != (doc.revision or "0"):
         _invalid("Another manager published changes. Reload the Control Panel before saving.")
+    prior_market = market_rules(doc)
     if restore:
         if not doc.previous_rules:
             _invalid("There is no previous configuration to restore.")
         rules = doc.previous_rules
+        market = doc.previous_market_rules or {}
     checked = _normalize(rules, _catalog())
-    if checked == json.loads(doc.form_rules or "[]"):
+    updated_market = prior_market if market is None else normalize_market(market)
+    if checked == json.loads(doc.form_rules or "[]") and updated_market == prior_market:
         return _configuration(doc)
+    doc.previous_market_rules = json.dumps(prior_market)
+    doc.market_rules = json.dumps(updated_market)
     doc.previous_rules = doc.form_rules or "[]"
     doc.form_rules = json.dumps(checked, ensure_ascii=False, separators=(",", ":"))
     doc.revision = uuid4().hex
@@ -240,8 +248,8 @@ def _publish(rules, expected_revision, restore=False):
 
 
 @frappe.whitelist(methods=["POST"])
-def save_configuration(rules, expected_revision):
-    return _publish(rules, expected_revision)
+def save_configuration(rules, expected_revision, market=None):
+    return _publish(rules, expected_revision, market=market)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -356,7 +364,7 @@ def resolve(
     if context != "Interest" and (not rows or not rows[0].get("can_exist_outside_compound")):
         for key in GEOGRAPHY.intersection(fields):
             fields[key]["mode"] = "Default"
-    return {"revision": settings.revision or "0", "fields": fields, "type_settings": rows}
+    return {"revision": settings.revision or "0", "fields": fields, "type_settings": rows, "market": market_rules(settings)}
 
 
 @frappe.whitelist()

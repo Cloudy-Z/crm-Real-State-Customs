@@ -184,6 +184,7 @@ def load_controller(fake):
               InvalidOperation=InvalidOperation, re=re, hashlib=hashlib,
               UnitFinancialError=UnitFinancialError, calculate_unit_financials=calculate_unit_financials,
               unit_mutation_active=lambda: False, is_owner_role=lambda value: value == "Owner", OWNER_ROLE="Owner",
+              market_rules=lambda: {"independent_pricing": True, "resale_rent": True},
               getdate=getdate, nowdate=lambda: "2026-12-10")
     exec(compile(module, str(UNIT_PATH), "exec"), ns)
     return ns
@@ -197,7 +198,7 @@ class UnitDomainTests(unittest.TestCase):
 
     def test_unpriced_sale_rent_and_dual_purpose_can_save(self):
         for purpose in ("For Sale", "For Rent", "For Sale or Rent"):
-            doc = Doc(_new=True, inventory_type="Resale", listing_purpose=purpose)
+            doc = Doc(_new=True, inventory_type="Resale", owner_lead="O", listing_purpose=purpose)
             self.ns["set_financial_values"](doc)
             self.ns["validate_listing_purpose"](doc)
             self.ns["validate_rental_rates"](doc)
@@ -298,7 +299,7 @@ class UnitDomainTests(unittest.TestCase):
         self.ns["initialize_owner_intake"](doc)
         self.assertEqual(doc.listing_status, "Pricing Requested")
         self.assertEqual(doc.pricing_method, "Owner Price")
-        doc.total_selling_price = 100
+        doc = Doc(_new=True, owner_lead="O1", listing_purpose="For Sale", total_selling_price=100)
         self.ns["initialize_owner_intake"](doc)
         self.assertEqual(doc.listing_status, "Documents Pending")
         with self.assertRaisesRegex(Error, "start Available"):
@@ -313,9 +314,9 @@ class UnitDomainTests(unittest.TestCase):
             unit = OwnerRow(listing_purpose=purpose, total_selling_price=None,
                             rental_monthly_rate=None, owner_documents=[])
             self.assertTrue(any("price" in message.lower() for message in gate(unit)))
-        dual = OwnerRow(listing_purpose="For Sale or Rent", total_selling_price=100,
+        dual = OwnerRow(listing_purpose="For Sale or Rent", sale_price_status="Approved", total_selling_price=100,
                         rental_monthly_rate=None, owner_documents=[])
-        self.assertTrue(any("price" in message.lower() for message in gate(dual)))
+        self.assertFalse(any("price" in message.lower() for message in gate(dual)))
         dual["rental_monthly_rate"] = 10
         self.assertFalse(any("price" in message.lower() for message in gate(dual)))
 
@@ -351,7 +352,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_offplan_needs_private_building_design_but_not_a_photo_or_sheet(self):
         result = self.mod.inventory_readiness(self.unit)
-        self.assertEqual(result, {"ready": True, "missing": [], "packet_ready": False, "packet_missing": ["building_design"]})
+        self.assertEqual(result, {"ready": True, "missing": [], "side_readiness": {"Buy": {"ready": True, "missing": []}}, "packet_ready": False, "packet_missing": ["building_design"]})
         self.unit.building_design = "/private/files/design.pdf"
         row = self.file("design", "building_design", self.unit.building_design)
         self.assertTrue(self.mod.inventory_readiness(self.unit)["packet_ready"])
@@ -374,6 +375,7 @@ class ReadinessTests(unittest.TestCase):
         self.assertTrue(result["ready"])
         self.assertEqual(result["packet_missing"], ["building_design"])
         self.unit.delivery_date = "2026-12-10"
+        self.unit.handover_confirmed = 1
         self.unit.installments_status = "Outstanding"
         self.assertEqual(set(self.mod.inventory_readiness(self.unit)["packet_missing"]), {"unit_photo", "payment_sheet"})
         self.unit.unit_photo = "/private/files/rtm.jpg"
@@ -416,6 +418,7 @@ class ReadinessTests(unittest.TestCase):
     def test_date_rollover_is_live_not_stored_delivery_status(self):
         self.unit.delivery_status = "Off Plan"
         self.unit.delivery_date = "2026-12-10"
+        self.unit.handover_confirmed = 1
         self.assertTrue(self.mod.unit_is_inventory_ready(self.unit))
         self.assertIn("unit_photo", self.mod.inventory_readiness(self.unit)["packet_missing"])
         self.assertFalse(self.mod.inventory_readiness(self.unit)["packet_ready"])
@@ -430,6 +433,7 @@ class ReadinessTests(unittest.TestCase):
         self.unit.installments_status = "Unknown"
         self.unit.remaining = 50
         self.unit.delivery_date = "2026-12-10"
+        self.unit.handover_confirmed = 1
         result = self.mod.inventory_readiness(self.unit)
         self.assertTrue(result["ready"])
         self.assertEqual(result["missing"], [])
@@ -481,6 +485,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_mislabeled_photo_or_pdf_bytes_do_not_satisfy_evidence(self):
         self.unit.delivery_date = "2026-12-10"
+        self.unit.handover_confirmed = 1
         self.unit.unit_photo = "/private/files/photo.jpg"
         self.file("photo", "unit_photo", self.unit.unit_photo)
         self.fake.image_path.write_text("This is not an image")
@@ -522,7 +527,7 @@ class ReadinessTests(unittest.TestCase):
                          listing_purpose="For Sale or Rent", rental_monthly_rate=None)
         owner = types.ModuleType("real_estate_crm_customs.owner_workflow")
         owner.unit_is_buyer_eligible = lambda unit: True
-        owner._listing_gate_errors = lambda unit: []
+        owner._listing_gate_errors = lambda unit, deal_type=None: []
         with patch.dict(sys.modules, {"real_estate_crm_customs.owner_workflow": owner}):
             self.assertIn("positive_rent", self.mod.inventory_readiness(self.unit)["missing"])
             self.assertTrue(self.mod.unit_is_inventory_ready(self.unit, "Buy"))
@@ -531,14 +536,14 @@ class ReadinessTests(unittest.TestCase):
             self.unit.listing_status = None
             self.assertIn("owner_listing_status", self.mod.inventory_readiness(self.unit)["missing"])
             self.unit.listing_status = "Listed"
-            owner._listing_gate_errors = lambda unit: ["expired agreement"]
+            owner._listing_gate_errors = lambda unit, deal_type=None: ["expired agreement"]
             self.assertIn("owner_listing_eligibility", self.mod.inventory_readiness(self.unit)["missing"])
             self.unit.next_verification_due = "2026-11-01"
             self.assertIn("owner_verification_current", self.mod.inventory_readiness(self.unit)["missing"])
 
     def test_read_api_is_permission_checked_and_returns_no_private_urls(self):
         result = self.mod.get_inventory_readiness("U1")
-        self.assertEqual(set(result), {"ready", "missing", "packet_ready", "packet_missing"})
+        self.assertEqual(set(result), {"ready", "missing", "side_readiness", "packet_ready", "packet_missing"})
         self.assertNotIn("/private/", json.dumps(result))
         self.unit._denied = True
         with self.assertRaises(Error):
@@ -558,7 +563,9 @@ class SchemaAndMigrationTests(unittest.TestCase):
         self.assertEqual(fields["over_type"]["options"], "\nNet\nGross")
         self.assertEqual(fields["unit_identity_key"]["unique"], 1)
         self.assertEqual(fields["sku"]["unique"], 1)
-        self.assertEqual(fields["listing_purpose"]["hidden"], 1)
+        self.assertFalse(fields["listing_purpose"].get("hidden"))
+        self.assertEqual(fields["reentry_hold"]["fieldtype"], "Check")
+        self.assertEqual(fields["reentry_hold"]["read_only"], 1)
         self.assertEqual(fields["fast_selling"]["fieldtype"], "Check")
         for field in ("total_selling_price", "total_at_contract", "over_gross", "total_maintenance"):
             self.assertEqual(fields[field]["read_only"], 1)

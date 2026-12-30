@@ -128,13 +128,14 @@ def base_service_namespace(**overrides):
         "frappe": frappe,
         "_": lambda text: text,
         "RequirementError": StrictDateError,
-        "delivery_date": actual_delivery_date(),
+        "signature_date": extract(POLICY, {"signature_date"}, {"date": dt.date, "datetime": dt.datetime, "RequirementError": StrictDateError})["signature_date"],
         "getdate": lambda value: dt.date.fromisoformat(str(value)),
         "nowdate": lambda: "2026-10-20",
         "now_datetime": lambda: "2026-10-20 12:00:00",
         "TERMINAL_INTEREST_STATUSES": {"Rejected", "Superseded", "Fulfilled", "Cancelled", "Closed Won"},
         "interest_mutation_context": lambda _operation: nullcontext(),
         "unit_mutation_context": lambda _operation: nullcontext(),
+        "_require_live_closing_terms": Mock(),
         "create_transition": Mock(),
         "mirror_interest_to_legacy": Mock(),
         "DEAL_RENT": "Rent",
@@ -148,6 +149,25 @@ def base_service_namespace(**overrides):
 class ClosingServiceBehaviorTests(unittest.TestCase):
     def service(self, namespace, *names):
         return extract(WORKFLOW, set(names), namespace)
+
+    def test_active_work_before_historical_contract_and_origin_fallback(self):
+        env = base_service_namespace(**{
+            "LEAD_STATUS_" + label.replace(" ", "_").upper(): label for label in
+            ["Closing", "Closed Won", "New", "Requested", "Offer Sent", "Negotiating"]
+        })
+        env["LEAD_STATUS_FRESH"] = "Fresh Lead"
+        service = self.service(env, "_rollup_target", "_has_closed_won_evidence", "_origin_status")
+        target = service["_rollup_target"]
+        won = AttrDict(workflow_status="Closed Won", is_active=0, contract_reference="SIGNED", contract_signed_date="2026-12-08",
+                       contract_recorded_by="agent", closed_won_at="2026-12-08 14:00:00")
+        self.assertEqual(target([won], "New"), "Closed Won")
+        self.assertEqual(target([AttrDict(workflow_status="Closed Won")], "New"), "New")
+        for stage in ("Closing", "Negotiating", "Matched", "Requested", "Offer Sent"):
+            self.assertEqual(target([won, AttrDict(workflow_status=stage, is_active=1)], "New"), stage)
+        self.assertEqual(target([won, AttrDict(workflow_status="Matched", is_active=0)], "New"), "Closed Won")
+        for stage in ("Offer Sent", "Negotiating", "Requested"):
+            origin = service["_origin_status"](AttrDict(status=stage, source="Campaign"))
+            self.assertEqual(target([AttrDict(workflow_status="Rejected")], origin), "Fresh Lead")
 
     def test_begin_reserves_exact_available_unit_and_replay_is_idempotent(self):
         unit = AttrDict(
@@ -171,6 +191,7 @@ class ClosingServiceBehaviorTests(unittest.TestCase):
         begin = self.service(namespace, "begin_interest_closing")["begin_interest_closing"]
 
         begun = begin("INT-1", action="ACTION-1")
+        namespace["_require_live_closing_terms"].assert_called_once_with(unit, interest)
         self.assertIs(begun, interest)
         self.assertEqual(interest.workflow_status, "Closing")
         self.assertEqual(interest.is_active, 1)
@@ -221,6 +242,7 @@ class ClosingServiceBehaviorTests(unittest.TestCase):
             ("", "2026-10-20", "reference"),
             ("C-100", "2026-10-21", "future"),
             ("C-100", "2026/10/20", "valid YYYY-MM-DD"),
+            ("C-100", "2026-10", "valid YYYY-MM-DD"),
         ):
             with self.subTest(reference=reference, signed=signed):
                 with self.assertRaisesRegex(FrappeError, message):
@@ -379,7 +401,7 @@ class ContextAndMigrationBehaviorTests(unittest.TestCase):
         namespace = {
             "frappe": FakeFrappe(db),
             "RequirementError": StrictDateError,
-            "delivery_date": actual_delivery_date(),
+            "signature_date": extract(POLICY, {"signature_date"}, {"date": dt.date, "datetime": dt.datetime, "RequirementError": StrictDateError})["signature_date"],
             "_log_issue": Mock(),
         }
         functions = extract(PATCH, {"_has_columns", "_unambiguous_iso_date", "migrate_canonical_delivery_dates"}, namespace)

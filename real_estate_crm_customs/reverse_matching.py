@@ -35,7 +35,7 @@ MATCH_FIELDS = (
     "last_verified_on", "listing_agreement_type", "listing_agreement_signed_on",
     "listing_agreement_expires_on", "listing_agreement_file", "physical_unit_type", "is_empty_land",
     "unit_type", "unit_category", "destination", "developer", "project", "master_compound",
-    "finishing_type", "delivery_date", "bedrooms", "room_counts_confirmed", "has_nanny_room",
+    "finishing_type", "delivery_date", "delivery_month", "handover_confirmed", "bedrooms", "room_counts_confirmed", "has_nanny_room",
     "sale_price_set", "total_selling_price", "total_gross", "price", "rental_monthly_rate",
     "rental_daily_rate", "paid", "over_price", "remaining", "installments_status",
     "unit_layout", "payment_sheet", "unit_photo", "budget_currency",
@@ -250,7 +250,7 @@ def _evaluate(requirement, unit):
     """Live gates + EXACT forward explainable policy; None means no suggestion."""
     from real_estate_crm_customs.inventory_readiness import unit_is_inventory_ready
     from real_estate_crm_customs.preference_policy import choices, evaluate_candidate, score_candidate
-    from real_estate_crm_customs.requirement_policy import RequirementError
+    from real_estate_crm_customs.requirement_policy import RequirementError, deal_type as normalize_deal
 
     lead = _optional_doc("CRM Lead", requirement.get("lead"))
     if not unit or not _request_is_open(requirement, lead):
@@ -262,8 +262,13 @@ def _evaluate(requirement, unit):
     if (unit.get("listing_purpose") or "For Sale") not in listing_purposes_for_deal(deal):
         return None
     try:
+        normalize_deal(deal, category)
+        if deal == "Rent":
+            from real_estate_crm_customs.market_policy import market_rules
+            if not market_rules().get("resale_rent", True):
+                return None
         origins = ["International"] if category == "International" else inventory_categories(
-            requirement.get("inventory_search_scope"), category, deal)
+            requirement.get("inventory_search_scope") or (category if category in ("Resale", "Primary") else "Both"), category, deal)
         if unit.get("inventory_type") not in origins or (deal == "Rent" and unit.get("inventory_type") != "Resale"):
             return None
         # Ambiguous legacy geography is not an unconstrained global request.
@@ -276,10 +281,12 @@ def _evaluate(requirement, unit):
     if not hard["eligible"] or not unit_is_inventory_ready(unit, deal_type=deal):
         return None
     linked = frappe.db.exists(INTEREST, {"lead": requirement.lead, "unit": unit.name,
-        "record_type": "Inventory Unit", "deal_type": deal})
+        "record_type": "Inventory Unit", "deal_type": deal, "is_active": 1,
+        "workflow_status": ["not in", ["Rejected", "Superseded", "Fulfilled", "Cancelled", "Closed Won"]]})
     if not linked and deal == "Buy":
         linked = frappe.db.exists(INTEREST, {"lead": requirement.lead, "unit": unit.name,
-            "record_type": "Inventory Unit", "deal_type": ["in", ["", None]]})
+            "record_type": "Inventory Unit", "deal_type": ["in", ["", None]], "is_active": 1,
+            "workflow_status": ["not in", ["Rejected", "Superseded", "Fulfilled", "Cancelled", "Closed Won"]]})
     if linked:
         return None
     # Monthly rent budgets cannot be compared with a daily rental figure.

@@ -39,8 +39,15 @@
     "room_counts_confirmed",
     "master_compound",
     "delivery_status",
+    "delivery_month",
+    "delivery_timing_status",
+    "handover_confirmed",
+    "handover_confirmed_on",
+    "handover_confirmed_by",
+    "delivery_legacy_ready",
     "unit_type",
     "listing_purpose",
+    "reentry_hold",
     "closing_interest",
     "sold_interest",
     "owner_lead",
@@ -51,6 +58,10 @@
     "created_by",
     "owner_listing_section",
     "pricing_method",
+    "sale_price_status",
+    "rent_price_status",
+    "evidence_verified_on",
+    "evidence_verified_by",
     "listing_status",
     "listing_status_reason",
     "column_break_owner_listing",
@@ -211,10 +222,11 @@
     },
     {
       "fieldname": "delivery_date",
-      "fieldtype": "Date",
+      "fieldtype": "Data",
       "in_standard_filter": 1,
-      "label": "Delivery Date"
+      "label": "Expected Delivery Month"
     },
+    {"fieldname": "delivery_month", "fieldtype": "Data", "label": "Expected Delivery Month", "read_only": 1, "hidden": 1, "search_index": 1},
     {
       "fieldname": "bedrooms",
       "fieldtype": "Int",
@@ -241,12 +253,48 @@
       "description": "For Sale, For Rent, or both. Renting is available only for Resale units owned by an Owner lead.",
       "fieldname": "listing_purpose",
       "fieldtype": "Select",
-      "in_list_view": 0,
-      "in_standard_filter": 0,
-      "label": "Listing Purpose",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Available for",
       "options": "For Sale\nFor Rent\nFor Sale or Rent",
       "reqd": 1,
-      "hidden": 1,
+      "read_only_depends_on": "eval:!doc.__islocal && doc.status != 'Available'"
+    },
+    {
+      "fieldname": "reentry_hold",
+      "fieldtype": "Check",
+      "label": "Owner Re-entry Confirmation Required",
+      "default": "0",
+      "read_only": 1,
+      "description": "No matching or offers after lease release until Still Available confirms current Owner terms."
+    },
+    {
+      "fieldname": "sale_price_status",
+      "fieldtype": "Select",
+      "label": "Sale Price Progress",
+      "options": "\nPending\nProposed\nApproved",
+      "read_only": 1,
+      "depends_on": "eval:doc.listing_purpose != 'For Rent'"
+    },
+    {
+      "fieldname": "rent_price_status",
+      "fieldtype": "Select",
+      "label": "Rent Price Progress",
+      "options": "\nPending\nProposed\nApproved",
+      "read_only": 1,
+      "depends_on": "eval:doc.listing_purpose != 'For Sale'"
+    },
+    {
+      "fieldname": "evidence_verified_on",
+      "fieldtype": "Date",
+      "label": "Shared Evidence Verified On",
+      "read_only": 1
+    },
+    {
+      "fieldname": "evidence_verified_by",
+      "fieldtype": "Link",
+      "options": "User",
+      "label": "Shared Evidence Verified By",
       "read_only": 1
     },
     {
@@ -339,9 +387,14 @@
       "in_list_view": 1,
       "in_standard_filter": 1,
       "label": "Delivery Status",
-      "options": "Ready to Move\nOff Plan",
+      "options": "\nOff Plan\nDue this month\nOverdue\nReady to Move\nLegacy Ready (Unconfirmed)",
       "read_only": 1
     },
+    {"fieldname": "delivery_timing_status", "fieldtype": "Select", "label": "Delivery Timing", "options": "\nOff Plan\nDue this month\nOverdue", "read_only": 1, "in_standard_filter": 1},
+    {"fieldname": "handover_confirmed", "fieldtype": "Check", "label": "Actual Handover Confirmed", "default": "0"},
+    {"fieldname": "handover_confirmed_on", "fieldtype": "Date", "label": "Handover Confirmation Logged On", "read_only": 1, "hidden": 1, "depends_on": "eval:doc.handover_confirmed"},
+    {"fieldname": "handover_confirmed_by", "fieldtype": "Link", "options": "User", "label": "Handover Confirmed By", "read_only": 1},
+    {"fieldname": "delivery_legacy_ready", "fieldtype": "Check", "label": "Legacy Readiness (Not Confirmation)", "hidden": 1, "read_only": 1, "default": "0"},
     {
       "default": "Available",
       "fieldname": "status",
@@ -816,7 +869,7 @@
     }
   ],
   "links": [],
-  "modified": "2026-12-29 18:40:00.000000",
+  "modified": "2026-12-29 20:43:00.000000",
   "modified_by": "Administrator",
   "module": "Real Estate CRM Customs",
   "name": "Real Estate Unit",

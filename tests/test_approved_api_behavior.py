@@ -169,6 +169,8 @@ def api_namespace(db=None, **overrides):
         "listing_purposes_for_deal": policy["listing_purposes_for_deal"],
         "_is_owner_role": lambda value: str(value or "").strip().lower() in {"owner", "seller", "owner lead", "seller lead"},
         "_site_currency": lambda: "EGP",
+        "_default_buy_scope": lambda: "Both",
+        "within_delivery_deadline": __import__("real_estate_crm_customs.delivery_policy", fromlist=["within_delivery_deadline"]).within_delivery_deadline,
         "_to_int": lambda value: int(value or 0),
         "_parse_json_object": lambda value, _label: value or {},
         "_parse_json_list": lambda value: list(value or []),
@@ -196,8 +198,9 @@ class RequirementPolicyBehaviorTests(unittest.TestCase):
                 with self.assertRaises(self.RequirementError):
                     money(value, required=True)
 
-    def test_delivery_date_requires_exact_iso_calendar_date(self):
+    def test_delivery_date_accepts_month_and_preserves_exact_historical_date(self):
         delivery_date = self.policy["delivery_date"]
+        self.assertEqual(delivery_date("2026-02"), "2026-02")
         self.assertEqual(delivery_date("2026-02-28"), "2026-02-28")
         self.assertIsNone(delivery_date(""))
         for value in (
@@ -385,6 +388,12 @@ class InterestPayloadBehaviorTests(unittest.TestCase):
 
 
 class ProfileAndActionPolicyBehaviorTests(unittest.TestCase):
+    def test_unfilled_legacy_lead_budget_does_not_exclude_all_exact_matches(self):
+        env = api_namespace(_default_buy_scope=lambda: "Both", _site_currency=lambda: "EGP")
+        profile = extract_functions(API, {"_lead_property_match_profile"}, env)["_lead_property_match_profile"]
+        self.assertIsNone(profile(AttrDict(name="L", buyer_budget=0.0)).budget)
+        self.assertEqual(profile(AttrDict(name="L", buyer_budget=750000)).budget, 750000)
+
     def test_scoped_profile_never_backfills_nullable_snapshot_from_lead_defaults(self):
         scoped = AttrDict(
             name="INT-1",

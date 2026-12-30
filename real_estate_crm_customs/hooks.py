@@ -41,6 +41,7 @@ doc_events = {
         "before_rename": "real_estate_crm_customs.form_policy.guard_target",
     },
     "CRM Lead": {
+        "before_validate": "real_estate_crm_customs.patches.v16_0.delivery_months_and_handover.normalize_lead_delivery",
         "validate": "real_estate_crm_customs.api.guard_crm_lead_workflow",
         "on_update": "real_estate_crm_customs.reverse_matching.on_lead_change",
         "on_change": "real_estate_crm_customs.reverse_matching.on_lead_change",
@@ -94,6 +95,7 @@ fixtures = [
                     "CRM Lead-preferred_finishing_type",
                     "CRM Lead-preferred_delivery_time",
                     "CRM Lead-preferred_delivery_date",
+                    "CRM Lead-preferred_delivery_month",
                     "CRM Lead-inventory_search_scope",
                     "CRM Lead-budget_currency",
                     "CRM Lead-interest_status",

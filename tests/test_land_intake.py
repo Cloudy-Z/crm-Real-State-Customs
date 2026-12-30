@@ -93,7 +93,7 @@ class LandSchemaTests(unittest.TestCase):
         self.assertEqual(fields["pricing_method"]["options"], "\nOwner Price\nAgent Pricing")
         for name in ("paid", "remaining", "over_price", "rental_monthly_rate", "rental_daily_rate", "project", "developer"):
             self.assertFalse(fields[name].get("reqd"))
-        self.assertEqual(fields["listing_purpose"]["hidden"], 1)
+        self.assertFalse(fields["listing_purpose"].get("hidden"))
 
     def test_land_applicability_is_manager_editable_and_other_flags_retained(self):
         unit_type = schema(TYPE_DIR / "real_estate_unit_type.json")
@@ -331,6 +331,7 @@ class OwnerIntakeLandTests(unittest.TestCase):
         namespace = dict(frappe=fake, _=lambda text: text, _parse_object=lambda value, *args: value,
                          unit_mutation_context=lambda *args: nullcontext(),
                          _initial_listing_status=lambda unit: "Pricing Requested",
+                         _listing_sides=lambda unit: {"Buy"}, _side_price_present=lambda unit, side: False,
                          refresh_unit_interest_counters=lambda *args, **kwargs: None)
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
         controller_name = "real_estate_crm_customs.real_estate_crm_customs.doctype.real_estate_unit.real_estate_unit"

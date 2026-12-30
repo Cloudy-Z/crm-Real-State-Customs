@@ -56,18 +56,26 @@ def money(value, label="Budget", required=False):
 
 
 def delivery_date(value):
+    from real_estate_crm_customs.delivery_policy import DeliveryError, delivery_value
+    try:
+        return delivery_value(value)
+    except DeliveryError as exc:
+        raise RequirementError(str(exc)) from exc
+
+
+def signature_date(value):
     if value in (None, ""):
         return None
     if isinstance(value, datetime):
-        raise RequirementError("Delivery date must be YYYY-MM-DD, not a timestamp.")
+        raise RequirementError("Signature date must be YYYY-MM-DD, not a timestamp.")
     if isinstance(value, date):
         return value.isoformat()
     try:
         parsed = date.fromisoformat(str(value))
     except (ValueError, TypeError):
-        raise RequirementError("Delivery date must be a valid YYYY-MM-DD date.")
+        raise RequirementError("Signature date must be a valid YYYY-MM-DD date.")
     if parsed.isoformat() != str(value):
-        raise RequirementError("Delivery date must be a valid YYYY-MM-DD date.")
+        raise RequirementError("Signature date must be a valid YYYY-MM-DD date.")
     return parsed.isoformat()
 
 
@@ -102,7 +110,7 @@ def requirement_snapshot(payload, currency=None, required_total=False):
             raise RequirementError("Rent inventory requires Category Rent.")
     deal = deal_type("Rent" if payload.get("interest_category") == "Rent" else payload.get("deal_type"), category)
     renting = deal == DEAL_RENT
-    categories = inventory_categories(None if category == "International" else payload.get("inventory_search_scope"), category, deal)
+    categories = inventory_categories(None if category == "International" else (payload.get("inventory_search_scope") or "Both"), category, deal)
     snapshot = {
         "deal_type": deal,
         "international_type": payload.get("international_type") if category == "International" else None,

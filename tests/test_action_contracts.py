@@ -21,6 +21,11 @@ class ActionContractTests(unittest.TestCase):
         self.assertTrue(set(constants['ACTION_PURPOSES']).issubset(set(fields['purpose']['options'].splitlines())))
         self.assertIn('Closing', fields['action_type']['options'].splitlines())
         self.assertIn('Contract Signing', fields['purpose']['options'].splitlines())
+        self.assertEqual(fields['owner_event']['options'], 'Event')
+        self.assertTrue(fields['unit_showing']['read_only'])
+        self.assertEqual(fields['dispatch_status']['options'].splitlines(), ['', 'Prepared', 'Sent', 'Cancelled'])
+        self.assertEqual(fields['dispatch_evidence_source']['options'].splitlines(), ['', 'Agent Confirmation'])
+        self.assertEqual(fields['dispatch_confirmed_by']['options'], 'User')
 
     def namespace(self):
         clock = dt.datetime(2026, 10, 20, 12)

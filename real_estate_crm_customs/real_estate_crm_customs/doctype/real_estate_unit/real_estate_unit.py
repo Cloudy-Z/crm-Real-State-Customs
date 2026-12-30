@@ -7,6 +7,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate, nowdate
 
+from real_estate_crm_customs.market_policy import market_rules
 from real_estate_crm_customs.party_roles import OWNER_ROLE, is_owner_role
 from real_estate_crm_customs.requirement_policy import listing_purposes_for_deal  # noqa: F401 (re-export)
 from real_estate_crm_customs.unit_financials import UnitFinancialError, calculate_unit_financials
@@ -55,6 +56,11 @@ FINANCIAL_OUTPUT_FIELDS = (
 )
 OWNER_PRE_PRICE_LISTING_STATUSES = {"Pricing Requested", "Price Proposed"}
 OWNER_WORKFLOW_CONTROLLED_FIELDS = {
+    "reentry_hold",
+    "sale_price_status",
+    "rent_price_status",
+    "evidence_verified_on",
+    "evidence_verified_by",
     "pricing_method",
     "listing_status",
     "listing_status_reason",
@@ -87,8 +93,7 @@ class RealEstateUnit(Document):
         if self.is_new() or self.has_value_changed("physical_unit_type"):
             mirror_legacy_unit_type(self)
         sync_unit_category(self)
-        if self.is_new() or self.has_value_changed("delivery_date"):
-            set_delivery_status(self)
+        set_delivery_status(self)
         validate_financial_mutation(self)
         if self.is_new() or any(self.has_value_changed(fieldname) for fieldname in FINANCIAL_INPUT_FIELDS):
             set_financial_values(self)
@@ -113,6 +118,9 @@ class RealEstateUnit(Document):
     def on_update(self):
         from real_estate_crm_customs.inventory_readiness import attach_inventory_evidence
         attach_inventory_evidence(self)
+        if not unit_mutation_active() and self.get("owner_lead") and _changed(self, "listing_purpose", *(FINANCIAL_INPUT_FIELDS + ("rental_monthly_rate", "rental_daily_rate"))):
+            from real_estate_crm_customs.owner_workflow import reconcile_owner_terms_actions
+            reconcile_owner_terms_actions(self)
 
     def validate(self):
         validate_closing_state_mutation(self)
@@ -122,6 +130,7 @@ class RealEstateUnit(Document):
         from real_estate_crm_customs.inventory_readiness import validate_inventory_evidence
         validate_unit_policy(self)
         validate_inventory_evidence(self)
+        invalidate_owner_price_approvals(self)
 
 
 def initialize_owner_intake(doc):
@@ -132,22 +141,29 @@ def initialize_owner_intake(doc):
         frappe.throw(_("New Units must start Available; closing is managed by the workflow."), frappe.PermissionError)
     if not doc.get("owner_lead") or unit_mutation_active():
         return
+    if getattr(doc, "_owner_intake_initialized", False):
+        return
     doc.pricing_method = doc.get("pricing_method") or "Owner Price"
     validate_rental_rates(doc)
     sale_ok = not is_listed_for_sale(doc.get("listing_purpose")) or float(doc.get("total_selling_price") or 0) > 0
     rent_ok = not is_listed_for_rent(doc.get("listing_purpose")) or float(doc.get("rental_monthly_rate") or doc.get("rental_daily_rate") or 0) > 0
-    doc.listing_status = "Documents Pending" if doc.pricing_method == "Owner Price" and sale_ok and rent_ok else "Pricing Requested"
+    independent = market_rules().get("independent_pricing", True)
+    present = (is_listed_for_sale(doc.get("listing_purpose")) and sale_ok) or (is_listed_for_rent(doc.get("listing_purpose")) and rent_ok)
+    doc.listing_status = "Documents Pending" if doc.pricing_method == "Owner Price" and (present if independent else sale_ok and rent_ok) else "Pricing Requested"
     # No caller-provided verification or approval evidence on an ordinary insert.
     for fieldname in OWNER_WORKFLOW_CONTROLLED_FIELDS - {"pricing_method", "listing_status"}:
         if doc.get(fieldname):
             frappe.throw(_("Use the guided Owner workflow to set listing approvals or legal evidence."), frappe.PermissionError)
+    if is_listed_for_sale(doc.get("listing_purpose")):
+        doc.sale_price_status = "Approved" if doc.pricing_method == "Owner Price" and sale_ok else "Pending"
+    if is_listed_for_rent(doc.get("listing_purpose")):
+        doc.rent_price_status = "Approved" if doc.pricing_method == "Owner Price" and rent_ok else "Pending"
+    doc._owner_intake_initialized = True
 
 
 def set_dynamic_defaults(doc):
     if not doc.status:
         doc.status = "Available"
-    if doc.is_new() and doc.get("owner_lead") and not unit_mutation_active():
-        doc.listing_purpose = default_listing_purpose(doc.get("owner_lead"))
     if doc.meta.has_field("listing_purpose") and not doc.get("listing_purpose"):
         doc.listing_purpose = default_listing_purpose(doc.get("owner_lead"))
     if not doc.area_uom:
@@ -216,10 +232,47 @@ def mirror_legacy_unit_type(doc):
 
 
 def set_delivery_status(doc):
-    if not doc.get("delivery_date"):
-        doc.delivery_status = None
-        return
-    doc.delivery_status = "Ready to Move" if getdate(doc.delivery_date) <= getdate(nowdate()) else "Off Plan"
+    from real_estate_crm_customs.delivery_policy import (
+        DeliveryError, normalize_document_delivery, delivery_state, handover_mode, exact_date,
+    )
+    try:
+        normalize_document_delivery(doc)
+        confirmed = doc.get("handover_confirmed") in (1, True, "1")
+        previous = doc.get_doc_before_save() if not doc.is_new() else None
+        changed = confirmed if not previous else any(
+            str(doc.get(field) or "") != str(previous.get(field) or "")
+            for field in ("handover_confirmed", "handover_confirmed_on")
+        )
+        if changed and not getattr(frappe.flags, "in_migrate", False):
+            if not set(frappe.get_roles()).intersection({"System Manager", "Sales Manager"}):
+                frappe.throw(_("Only a manager may confirm actual handover."), frappe.PermissionError)
+            if confirmed:
+                signed = exact_date(doc.get("handover_confirmed_on") or nowdate(), "Handover confirmation date")
+                if not signed or signed > nowdate():
+                    frappe.throw(_("Actual handover requires a valid non-future full date."), frappe.ValidationError)
+                doc.handover_confirmed_on = signed
+                doc.handover_confirmed_by = frappe.session.user
+            else:
+                doc.handover_confirmed_on = None
+                doc.handover_confirmed_by = None
+        elif previous:
+            doc.handover_confirmed_by = previous.get("handover_confirmed_by")
+            if not confirmed:
+                doc.handover_confirmed_on = None
+        if not previous and not confirmed:
+            doc.handover_confirmed_by = None
+            if doc.get("handover_confirmed_on"):
+                frappe.throw(_("Confirm actual handover before recording its date."), frappe.ValidationError)
+        if previous:
+            doc.delivery_legacy_ready = previous.get("delivery_legacy_ready")
+        elif not getattr(frappe.flags, "in_migrate", False):
+            doc.delivery_legacy_ready = 0
+        state = delivery_state(doc.get("delivery_date"), nowdate(), confirmed,
+                               handover_mode(), doc.get("delivery_legacy_ready") in (1, True, "1"))
+        for field, value in state.items():
+            setattr(doc, field, value)
+    except DeliveryError as exc:
+        frappe.throw(str(exc), frappe.ValidationError)
 
 
 def set_financial_values(doc):
@@ -264,6 +317,8 @@ def validate_financial_mutation(doc):
     financial_changed = _changed(doc, *(FINANCIAL_INPUT_FIELDS + FINANCIAL_OUTPUT_FIELDS + ("sale_price_set",)))
     if previous and (previous.get("status") in ("Sold", "Rented") or previous.get("sold_interest")) and financial_changed:
         frappe.throw(_("Historical closed Unit financials cannot be rewritten."), frappe.PermissionError)
+    if previous and (previous.get("status") == "Reserved" or previous.get("closing_interest")) and financial_changed:
+        frappe.throw(_("Reserved Unit sale terms cannot be rewritten."), frappe.PermissionError)
     if not _changed(doc, *FINANCIAL_INPUT_FIELDS) and _changed(doc, *(FINANCIAL_OUTPUT_FIELDS + ("sale_price_set",))):
         frappe.throw(_("Financial totals are calculated from the financial inputs."), frappe.PermissionError)
 
@@ -527,7 +582,12 @@ def validate_listing_purpose(doc):
             _("Listing Purpose must be For Sale, For Rent, or For Sale or Rent."),
             frappe.ValidationError,
         )
-    if is_listed_for_rent(purpose) and doc.inventory_type != "Resale":
+    previous = doc.get_doc_before_save() if not doc.is_new() else None
+    if is_listed_for_rent(purpose) and not market_rules().get("resale_rent", True) and (not previous or not is_listed_for_rent(previous.get("listing_purpose"))):
+        frappe.throw(_("Market policy does not permit newly adding rent to this Unit."), frappe.ValidationError)
+    if previous and (previous.get("status") != "Available" or previous.get("sold_interest") or previous.get("closing_interest")) and doc.has_value_changed("listing_purpose"):
+        frappe.throw(_("Purpose cannot change on reserved, sold or occupied Units."), frappe.PermissionError)
+    if is_listed_for_rent(purpose) and (doc.inventory_type != "Resale" or not doc.get("owner_lead")):
         frappe.throw(
             _("Only Resale units owned by an Owner lead can be listed for rent."),
             frappe.ValidationError,
@@ -555,12 +615,27 @@ def validate_rental_rates(doc):
             doc.set(fieldname, float(number))
         rates.append(number)
     monthly, daily = rates
-    purpose = doc.get("listing_purpose") or LISTING_FOR_SALE
-    if not is_listed_for_rent(purpose) and (monthly > 0 or daily > 0):
-        frappe.throw(
-            _("Rent amounts are allowed only when Listing Purpose is For Rent or For Sale or Rent."),
-            frappe.ValidationError,
-        )
+    # Historical rental figures survive purpose changes; they grant no eligibility.
+    previous = doc.get_doc_before_save() if not doc.is_new() else None
+    if previous and (previous.get("status") in ("Sold", "Rented") or previous.get("sold_interest")) and _changed(doc, "rental_monthly_rate", "rental_daily_rate"):
+        frappe.throw(_("Historical closed Unit rent cannot be rewritten."), frappe.PermissionError)
+    if previous and (previous.get("status") == "Reserved" or previous.get("closing_interest")) and _changed(doc, "rental_monthly_rate", "rental_daily_rate"):
+        frappe.throw(_("Reserved Unit rent cannot be rewritten."), frappe.PermissionError)
+
+
+def invalidate_owner_price_approvals(doc):
+    if doc.is_new() or unit_mutation_active() or not doc.get("owner_lead"):
+        return
+    previous = doc.get_doc_before_save()
+    if not previous:
+        return
+    if _changed(doc, *FINANCIAL_INPUT_FIELDS) or (doc.has_value_changed("listing_purpose") and is_listed_for_sale(doc.get("listing_purpose")) != is_listed_for_sale(previous.get("listing_purpose"))):
+        doc.sale_price_status = "Pending"
+    if _changed(doc, "rental_monthly_rate", "rental_daily_rate") or (doc.has_value_changed("listing_purpose") and is_listed_for_rent(doc.get("listing_purpose")) != is_listed_for_rent(previous.get("listing_purpose"))):
+        doc.rent_price_status = "Pending"
+    if not any((is_listed_for_sale(doc.get("listing_purpose")) and doc.get("sale_price_status") == "Approved", is_listed_for_rent(doc.get("listing_purpose")) and doc.get("rent_price_status") == "Approved")) and _changed(doc, "listing_purpose", *(FINANCIAL_INPUT_FIELDS + ("rental_monthly_rate", "rental_daily_rate"))):
+        doc.listing_status = "Pricing Requested"
+        doc.pricing_method = "Owner Price"
 
 
 def generate_unit_sku(doc):
@@ -629,27 +704,26 @@ def get_next_sku_serial(prefix):
 
 
 def refresh_delivery_statuses():
-    """Keep the stored delivery projection current without touching modified timestamps."""
+    """Use site date and current policy; never infer actual confirmation."""
+    from real_estate_crm_customs.delivery_policy import delivery_state, handover_mode, DeliveryError
     if not frappe.db.exists("DocType", "Real Estate Unit"):
         return
-    frappe.db.sql(
-        """
-        update `tabReal Estate Unit`
-        set delivery_status = case
-            when delivery_date is null then null
-            when delivery_date <= current_date then 'Ready to Move'
-            else 'Off Plan'
-        end
-        where coalesce(delivery_status, '') != coalesce(
-            case
-                when delivery_date is null then null
-                when delivery_date <= current_date then 'Ready to Move'
-                else 'Off Plan'
-            end,
-            ''
-        )
-        """
-    )
+    mode, cursor = handover_mode(), ""
+    while True:
+        rows = frappe.get_all("Real Estate Unit", filters={"name": [">", cursor]},
+            fields=["name", "delivery_date", "handover_confirmed", "delivery_legacy_ready"],
+            order_by="name asc", limit_page_length=500)
+        if not rows:
+            break
+        for row in rows:
+            try:
+                values = delivery_state(row.get("delivery_date"), nowdate(),
+                    row.get("handover_confirmed") in (1, True, "1"), mode,
+                    row.get("delivery_legacy_ready") in (1, True, "1"))
+                frappe.db.set_value("Real Estate Unit", row.name, values, update_modified=False)
+            except DeliveryError:
+                frappe.log_error(title="Delivery month review", message=f"Invalid delivery on Unit {row.name}")
+        cursor = rows[-1].name
 
 
 def before_insert_generate_sku(doc, method=None):

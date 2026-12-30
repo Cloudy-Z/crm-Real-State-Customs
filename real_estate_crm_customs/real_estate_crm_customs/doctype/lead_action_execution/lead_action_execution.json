@@ -21,6 +21,13 @@
     "pipeline_status_at_start",
     "qualification_at_start",
     "event",
+    "owner_event",
+    "unit_showing",
+    "dispatch_status",
+    "dispatch_prepared_at",
+    "dispatch_confirmed_at",
+    "dispatch_confirmed_by",
+    "dispatch_evidence_source",
     "unit",
     "seller_lead",
     "interest_rows",
@@ -145,6 +152,52 @@
       "read_only": 1
     },
     {
+      "fieldname": "owner_event",
+      "fieldtype": "Link",
+      "label": "Owner Calendar Event",
+      "options": "Event",
+      "read_only": 1
+    },
+    {
+      "fieldname": "unit_showing",
+      "fieldtype": "Data",
+      "label": "Unit Showing Row",
+      "read_only": 1
+    },
+    {
+      "fieldname": "dispatch_status",
+      "fieldtype": "Select",
+      "label": "Offer Dispatch Status",
+      "options": "\nPrepared\nSent\nCancelled",
+      "read_only": 1
+    },
+    {
+      "fieldname": "dispatch_prepared_at",
+      "fieldtype": "Datetime",
+      "label": "Offer Prepared At",
+      "read_only": 1
+    },
+    {
+      "fieldname": "dispatch_confirmed_at",
+      "fieldtype": "Datetime",
+      "label": "Offer Confirmed Sent At",
+      "read_only": 1
+    },
+    {
+      "fieldname": "dispatch_confirmed_by",
+      "fieldtype": "Link",
+      "label": "Offer Confirmed By",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "dispatch_evidence_source",
+      "fieldtype": "Select",
+      "label": "Dispatch Evidence Source",
+      "options": "\nAgent Confirmation",
+      "read_only": 1
+    },
+    {
       "fieldname": "unit",
       "fieldtype": "Link",
       "label": "Related Unit",
@@ -244,7 +297,7 @@
   ],
   "index_web_pages_for_search": 0,
   "links": [],
-  "modified": "2026-12-10 14:05:00.000000",
+  "modified": "2026-12-29 20:30:00.000000",
   "modified_by": "Administrator",
   "module": "Real Estate CRM Customs",
   "name": "Lead Action Execution",

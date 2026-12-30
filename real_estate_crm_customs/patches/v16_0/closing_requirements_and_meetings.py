@@ -9,7 +9,7 @@ from datetime import date
 import frappe
 
 from real_estate_crm_customs.party_roles import is_owner_role
-from real_estate_crm_customs.requirement_policy import RequirementError, delivery_date
+from real_estate_crm_customs.requirement_policy import RequirementError, signature_date
 
 
 RETIRED_MEETING_PURPOSES = {
@@ -54,7 +54,7 @@ def _unambiguous_iso_date(value):
     if not isinstance(value, str):
         return None
     try:
-        return delivery_date(value)
+        return signature_date(value)
     except RequirementError:
         return None
 

@@ -119,6 +119,9 @@ def load_project_class(db):
         def has_value_changed(self, fieldname):
             return fieldname in self._changed
 
+        def get_doc_before_save(self):
+            return self.__dict__.get("_previous")
+
         def get(self, key, default=None):
             return self.__dict__.get(key, default)
 

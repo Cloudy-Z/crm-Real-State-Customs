@@ -11,6 +11,7 @@ an Interest scope.
 from __future__ import annotations
 
 import json
+from decimal import Decimal, InvalidOperation
 
 import frappe
 from frappe import _
@@ -55,7 +56,7 @@ OWNER_CONTACT_RESULTS = ("Answered", "No Answer", "Wrong Number", "Invalid / Dis
 OWNER_QUALIFICATIONS = ("Interested", "Not Interested")
 REQUIRED_OWNERSHIP_DOCUMENTS = {"Ownership Contract", "Title Deed / Registration"}
 REQUIRED_OWNER_ID_DOCUMENT = "Owner National ID / Passport"
-ACCEPTED_DOCUMENT_STATUSES = {"Received", "Verified"}
+ACCEPTED_DOCUMENT_STATUSES = {"Verified"}
 NEGOTIATING_INTEREST_STATUSES = {
     "Offer Accepted",
     "Negotiating",
@@ -83,7 +84,6 @@ UNIT_CREATION_FORBIDDEN_FIELDS = {
     "total_selling_price",
     "over_gross",
     "total_maintenance",
-    "listing_purpose",
     "unit_type",
     "created_by",
     "price",
@@ -93,6 +93,11 @@ UNIT_CREATION_FORBIDDEN_FIELDS = {
     "commission",
     "total_price_net",
     "total_gross",
+    "reentry_hold",
+    "sale_price_status",
+    "rent_price_status",
+    "evidence_verified_on",
+    "evidence_verified_by",
     "listing_status",
     "listing_status_reason",
     "proposed_over_price",
@@ -341,22 +346,50 @@ def _set_listing_status(unit, status, reason=None):
     unit.listing_status_reason = reason or None
 
 
-def _listing_price_present(unit):
-    sale_required = unit.get("listing_purpose") in ("For Sale", "For Sale or Rent", None, "")
-    rent_required = unit.get("listing_purpose") in ("For Rent", "For Sale or Rent")
-    # Only older rows without a new price projection may use their historical sale amount.
+def _market_rules():
+    from real_estate_crm_customs.market_policy import market_rules
+    return market_rules()
+
+
+def _positive_price(value):
+    try:
+        number = Decimal(str(value))
+        return number.is_finite() and number > 0
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+
+
+def _listing_sides(unit):
+    return {"For Sale": {"Buy"}, "For Rent": {"Rent"}, "For Sale or Rent": {"Buy", "Rent"}}.get(unit.get("listing_purpose") or "For Sale", set())
+
+
+def _side_price_present(unit, side):
+    if side == "Rent":
+        return any(_positive_price(unit.get(key)) for key in ("rental_monthly_rate", "rental_daily_rate"))
     sale = unit.get("total_selling_price")
     if sale is None:
         sale = unit.get("total_gross") or unit.get("total_price_net") or unit.get("price")
-    sale_ok = not sale_required or float(sale or 0) > 0
-    rent_ok = not rent_required or float(unit.get("rental_monthly_rate") or 0) > 0 or float(unit.get("rental_daily_rate") or 0) > 0
-    return sale_ok and rent_ok
+    return _positive_price(sale)
 
 
-def _listing_gate_errors(unit):
+def _listing_price_present(unit, deal_type=None):
+    sides = _listing_sides(unit)
+    if deal_type:
+        return deal_type in sides and _side_price_present(unit, deal_type)
+    ready = [_side_price_present(unit, side) for side in sides]
+    return bool(ready) and (any(ready) if _market_rules().get("independent_pricing", True) else all(ready))
+
+
+def _side_price_approved(unit, side):
+    field = "sale_price_status" if side == "Buy" else "rent_price_status"
+    # Preserve single-purpose legacy approvals, never infer both sides of a dual listing.
+    status = unit.get(field)
+    legacy = not status and len(_listing_sides(unit)) == 1 and unit.get("listing_status") in (LISTING_LISTED, LISTING_VERIFICATION_DUE)
+    return side in _listing_sides(unit) and _side_price_present(unit, side) and (status == "Approved" or legacy)
+
+
+def _shared_listing_gate_errors(unit):
     errors = []
-    if not _listing_price_present(unit):
-        errors.append(_("Set the applicable sale and/or rent price."))
     proof_urls = [row.get("file") for row in unit.get("owner_documents") or [] if row.get("file")]
     agreement = unit.get("listing_agreement_file")
     all_files = proof_urls + ([agreement] if agreement else [])
@@ -366,28 +399,81 @@ def _listing_gate_errors(unit):
         agreement and not owner_file_allowed(unit, agreement, "listing_agreement_file")
     ):
         errors.append(_("Attach each private legal document to the correct Unit before approval."))
-    acceptable_documents = {
-        row.get("document_type")
-        for row in (unit.get("owner_documents") or [])
-        if row.get("document_status") in ACCEPTED_DOCUMENT_STATUSES and row.get("file")
-    }
-    if not acceptable_documents.intersection(REQUIRED_OWNERSHIP_DOCUMENTS):
-        errors.append(_("Collect and privately upload an ownership contract or title deed / registration."))
-    if REQUIRED_OWNER_ID_DOCUMENT not in acceptable_documents:
-        errors.append(_("Collect and privately upload the Owner National ID / Passport."))
+    acceptable = {row.get("document_type") for row in unit.get("owner_documents") or []
+                  if row.get("document_status") == "Verified" and row.get("file") and row.get("received_on")
+                  and getdate(row.get("received_on")) <= getdate(nowdate())}
+    if not acceptable.intersection(REQUIRED_OWNERSHIP_DOCUMENTS):
+        errors.append(_("Verify and privately upload an ownership contract or title deed / registration with its received date."))
+    if REQUIRED_OWNER_ID_DOCUMENT not in acceptable:
+        errors.append(_("Verify and privately upload the Owner National ID / Passport with its received date."))
     if not unit.get("listing_agreement_type"):
         errors.append(_("Select the listing agreement type."))
-    if not unit.get("listing_agreement_signed_on"):
+    signed = unit.get("listing_agreement_signed_on")
+    expires = unit.get("listing_agreement_expires_on")
+    if not signed:
         errors.append(_("Record the listing agreement signed date."))
-    if not unit.get("listing_agreement_file"):
+    elif getdate(signed) > getdate(nowdate()):
+        errors.append(_("The listing agreement signed date cannot be in the future."))
+    if not agreement:
         errors.append(_("Privately upload the signed listing agreement."))
-    if unit.get("listing_agreement_expires_on") and getdate(unit.listing_agreement_expires_on) < getdate(nowdate()):
-        errors.append(_("The listing agreement has expired."))
+    if expires and (getdate(expires) < getdate(nowdate()) or (signed and getdate(expires) < getdate(signed))):
+        errors.append(_("The listing agreement has expired or expires before signing."))
+    if not unit.get("evidence_verified_by") or not unit.get("evidence_verified_on") or getdate(unit.get("evidence_verified_on")) > getdate(nowdate()):
+        errors.append(_("Explicitly verify the shared Owner evidence and signed agreement."))
     return errors
+
+
+def _listing_gate_errors(unit, deal_type=None):
+    errors = _shared_listing_gate_errors(unit)
+    sides = _listing_sides(unit)
+    if deal_type and deal_type not in sides:
+        errors.append(_("This transaction is not selected for this Unit."))
+    required = {deal_type} if deal_type in sides else sides
+    approved = [_side_price_approved(unit, side) for side in required]
+    independent = _market_rules().get("independent_pricing", True)
+    if not approved or not (any(approved) if independent and not deal_type else all(approved)):
+        errors.append(_("Confirm and approve the applicable transaction price."))
+    if not independent and not all(_side_price_approved(unit, side) for side in sides):
+        errors.append(_("Site policy requires both selected transaction prices to be approved."))
+    return errors
+
+
+def _verify_evidence(unit):
+    if _market_rules().get("evidence_review", "Agent") == "Manager" and not _is_manager():
+        frappe.throw(_("Only a manager may verify Owner evidence under the current market policy."), frappe.PermissionError)
+    unit.evidence_verified_by = frappe.session.user
+    unit.evidence_verified_on = nowdate()
+
+
+def _approve_price_sides(unit, sides):
+    for side in sides:
+        if side not in _listing_sides(unit) or not _side_price_present(unit, side):
+            frappe.throw(_("Enter a valid price for each transaction being confirmed."), frappe.ValidationError)
+        unit.set("sale_price_status" if side == "Buy" else "rent_price_status", "Approved")
+
+
+def _price_payload_sides(unit, values):
+    sale = {"paid", "remaining", "over_price"}
+    rent = {"rental_monthly_rate", "rental_daily_rate"}
+    present = {key for key, value in values.items() if value not in (None, "")}
+    sides = ({"Buy"} if present & sale else set()) | ({"Rent"} if present & rent else set())
+    if not sides or not sides <= _listing_sides(unit):
+        frappe.throw(_("Enter prices only for the selected sale/rent transactions."), frappe.ValidationError)
+    return sides
 
 
 def _apply_unit_fields(unit, values, *, proposal=False):
     values = _parse_object(values, _("Unit values"))
+    if any(value not in (None, "") for value in values.values()):
+        _price_payload_sides(unit, values)
+    for key in ("paid", "remaining", "over_price", "paid_maintenance", "remaining_maintenance", "rental_monthly_rate", "rental_daily_rate"):
+        if values.get(key) not in (None, ""):
+            try:
+                number = Decimal(str(values[key]))
+                if not number.is_finite() or number < 0:
+                    raise ValueError
+            except (InvalidOperation, TypeError, ValueError):
+                frappe.throw(_("Prices must be finite nonnegative numbers."), frappe.ValidationError)
     if proposal:
         mapping = {
             "over_price": "proposed_over_price",
@@ -417,6 +503,10 @@ def _replace_owner_documents(unit, rows):
         return
     if not isinstance(rows, list):
         frappe.throw(_("Owner documents must be a list."), frappe.ValidationError)
+    previous = [dict(row) for row in (unit.get("owner_documents") or [])]
+    if rows != previous:
+        unit.evidence_verified_on = None
+        unit.evidence_verified_by = None
     unit.set("owner_documents", [])
     allowed = {"document_type", "document_status", "file", "received_on", "notes"}
     for row in rows:
@@ -425,6 +515,17 @@ def _replace_owner_documents(unit, rows):
         clean = {key: value for key, value in row.items() if key in allowed}
         if not clean.get("document_type"):
             frappe.throw(_("Owner document type is mandatory."), frappe.ValidationError)
+        if clean.get("document_status") not in ("Received", "Verified", "Rejected"):
+            frappe.throw(_("Select Received, Verified or Rejected for each Owner document."), frappe.ValidationError)
+        if clean.get("received_on") and getdate(clean["received_on"]) > getdate(nowdate()):
+            frappe.throw(_("Owner evidence received date cannot be in the future."), frappe.ValidationError)
+        if clean.get("document_status") == "Verified":
+            if not clean.get("received_on"):
+                frappe.throw(_("Verified evidence requires its actual received date."), frappe.ValidationError)
+            if _market_rules().get("evidence_review", "Agent") == "Manager" and not _is_manager():
+                old = next((row for row in previous if row.get("file") == clean.get("file") and row.get("document_type") == clean.get("document_type")), {})
+                if any(old.get(key) != clean.get(key) for key in ("document_status", "received_on")):
+                    frappe.throw(_("Only a manager may verify Owner evidence."), frappe.PermissionError)
         if clean.get("file"):
             require_owner_file(unit, clean["file"], "owner_documents")
         unit.append("owner_documents", clean)
@@ -441,7 +542,12 @@ def _apply_agreement_fields(unit, payload):
     )
     for fieldname in agreement_fields:
         if fieldname in payload:
+            if unit.get(fieldname) != payload[fieldname]:
+                unit.evidence_verified_on = None
+                unit.evidence_verified_by = None
             unit.set(fieldname, payload[fieldname])
+    if unit.get("listing_agreement_signed_on") and getdate(unit.listing_agreement_signed_on) > getdate(nowdate()):
+        frappe.throw(_("Agreement signed date cannot be in the future."), frappe.ValidationError)
     if unit.get("listing_agreement_file"):
         require_owner_file(unit, unit.listing_agreement_file, "listing_agreement_file")
 
@@ -493,9 +599,12 @@ def _create_owner_unit(lead_doc, unit_data, pricing_method=None):
         from real_estate_crm_customs.real_estate_crm_customs.doctype.real_estate_unit.real_estate_unit import (
             default_listing_purpose, set_dynamic_defaults, set_financial_values,
         )
-        unit.listing_purpose = default_listing_purpose(lead_doc.name)
+        unit.listing_purpose = data.get("listing_purpose") or default_listing_purpose(lead_doc.name)
         set_dynamic_defaults(unit)
         set_financial_values(unit)
+        for side in _listing_sides(unit):
+            unit.set("sale_price_status" if side == "Buy" else "rent_price_status",
+                     "Approved" if unit.pricing_method == "Owner Price" and _side_price_present(unit, side) else "Pending")
         unit.listing_status = _initial_listing_status(unit)
         unit.insert()
     # The enclosing action saves its locked Lead once after completing the Unit.
@@ -581,12 +690,30 @@ def _complete_owner_action(lead_doc, action, payload):
         basis = str(payload.get("pricing_basis") or "").strip()
         if not basis:
             frappe.throw(_("Provide a pricing basis (comparables and recommendation)."), frappe.ValidationError)
-        _apply_unit_fields(unit, payload.get("proposed_prices") or {}, proposal=True)
-        if not any(float(unit.get(fieldname) or 0) > 0 for fieldname in ("proposed_over_price", "proposed_monthly_rent", "proposed_daily_rent")):
-            frappe.throw(_("Enter at least one agent-proposed sale or rent price."), frappe.ValidationError)
+        proposed = _parse_object(payload.get("proposed_prices") or {}, _("Proposed prices"))
+        sides = _price_payload_sides(unit, proposed)
+        for field in ("proposed_over_price", "proposed_monthly_rent", "proposed_daily_rent"):
+            unit.set(field, None)
+        for side in _listing_sides(unit):
+            field = "sale_price_status" if side == "Buy" else "rent_price_status"
+            if unit.get(field) == "Proposed":
+                unit.set(field, "Pending")
+        _apply_unit_fields(unit, proposed, proposal=True)
+        for side in sides:
+            if side == "Rent" and not any(_positive_price(proposed.get(key)) for key in ("rental_monthly_rate", "rental_daily_rate")):
+                frappe.throw(_("Enter a positive proposed rent."), frappe.ValidationError)
+            if side == "Buy":
+                from real_estate_crm_customs.unit_financials import calculate_unit_financials, UnitFinancialError
+                try:
+                    quote = calculate_unit_financials(paid=unit.get("paid"), remaining=unit.get("remaining"), over_price=proposed.get("over_price"), over_type=unit.get("over_type"))
+                except UnitFinancialError as exc:
+                    frappe.throw(_(str(exc)), frappe.ValidationError)
+                if not _positive_price(quote.get("total_selling_price")):
+                    frappe.throw(_("A sale proposal requires a valid sale calculation."), frappe.ValidationError)
+            unit.set("sale_price_status" if side == "Buy" else "rent_price_status", "Proposed")
         unit.pricing_basis = basis
         unit.price_proposed_on = nowdate()
-        _set_listing_status(unit, LISTING_PRICE_PROPOSED, _("Agent price proposal recorded."))
+        _set_listing_status(unit, LISTING_LISTED if _repricing_listing_status(unit) == LISTING_LISTED else LISTING_PRICE_PROPOSED, _("Agent price proposal recorded."))
         _save_owner_unit(unit)
         outcome = "Price Proposed"
         next_action = _next_action_payload(payload, fallback={"action_type": "Price Decision", "purpose": "Price Decision", "unit": unit.name}, required=True)
@@ -595,7 +722,7 @@ def _complete_owner_action(lead_doc, action, payload):
         if not unit:
             frappe.throw(_("Price Decision requires a Unit."), frappe.ValidationError)
         collecting = action.purpose == "Collect Owner Price"
-        if collecting and (unit.get("listing_status") != LISTING_PRICING_REQUESTED or unit.get("pricing_method") != "Owner Price"):
+        if collecting and not any(not _side_price_approved(unit, side) for side in _listing_sides(unit)):
             frappe.throw(_("This Unit is no longer waiting for the Owner price."), frappe.ValidationError)
         allowed = {"Owner Set Price", "Re-price", "Declined"} if collecting else {"Accepted", "Owner Set Price", "Re-price", "Declined"}
         if outcome not in allowed:
@@ -607,18 +734,34 @@ def _complete_owner_action(lead_doc, action, payload):
                     "rental_monthly_rate": unit.get("proposed_monthly_rent"),
                     "rental_daily_rate": unit.get("proposed_daily_rent"),
                 }
+                sides = {side for side in _listing_sides(unit) if unit.get("sale_price_status" if side == "Buy" else "rent_price_status") == "Proposed"}
+                if not sides:
+                    frappe.throw(_("There is no current applicable price proposal to accept."), frappe.ValidationError)
+                proposed = {key: value for key, value in proposed.items() if ("Buy" if key == "over_price" else "Rent") in sides}
                 _apply_unit_fields(unit, proposed)
             else:
-                _apply_unit_fields(unit, payload.get("owner_prices") or {})
+                owner_prices = _parse_object(payload.get("owner_prices") or {}, _("Owner prices"))
+                sides = _price_payload_sides(unit, owner_prices)
+                _apply_unit_fields(unit, owner_prices)
             unit.pricing_method = "Owner Price"
             _set_listing_status(unit, LISTING_DOCUMENTS_PENDING, _("Owner price confirmed."))
+            from real_estate_crm_customs.real_estate_crm_customs.doctype.real_estate_unit.real_estate_unit import set_financial_values
+            if "Buy" in sides:
+                set_financial_values(unit)
+            _approve_price_sides(unit, sides)
             _save_owner_unit(unit)
             if not _listing_price_present(unit):
                 frappe.throw(_("Enter the applicable sale price and/or monthly or daily rent before continuing to documents."), frappe.ValidationError)
-            next_action = _next_action_payload(payload, fallback={"action_type": "Listing Documents", "purpose": "Documents Collection", "unit": unit.name}, required=True)
+            if not _shared_listing_gate_errors(unit):
+                _mark_listed(unit, _("Owner confirmed the applicable transaction price; shared proof retained."))
+                _save_owner_unit(unit)
+                next_action = _automatic_unit_successor(lead_doc, unit, source_action=action.name)
+            else:
+                next_action = _next_action_payload(payload, fallback={"action_type": "Listing Documents", "purpose": "Documents Collection", "unit": unit.name}, required=True)
         elif outcome == "Re-price":
+            _reset_reprice_sides(unit, payload)
             unit.pricing_method = "Agent Pricing"
-            _set_listing_status(unit, LISTING_PRICING_REQUESTED, _("Owner requested repricing."))
+            _set_listing_status(unit, _repricing_listing_status(unit), _("Owner requested repricing."))
             _save_owner_unit(unit)
             next_action = _next_action_payload(payload, fallback={"action_type": "Agent Pricing", "purpose": "Price Proposal", "unit": unit.name}, required=True)
         else:
@@ -632,6 +775,8 @@ def _complete_owner_action(lead_doc, action, payload):
             frappe.throw(_("Listing Documents requires a Unit."), frappe.ValidationError)
         _replace_owner_documents(unit, payload.get("owner_documents"))
         _apply_agreement_fields(unit, payload)
+        if payload.get("verify_evidence") in (True, 1, "1"):
+            _verify_evidence(unit)
         mark_listed = payload.get("mark_listed") in (True, 1, "1")
         if mark_listed:
             errors = _listing_gate_errors(unit)
@@ -654,7 +799,7 @@ def _complete_owner_action(lead_doc, action, payload):
 
 
 def _assert_not_reserved(unit, outcome):
-    if unit.get("status") == "Reserved":
+    if unit.get("status") != "Available" or unit.get("closing_interest") or unit.get("sold_interest"):
         frappe.throw(_("Cannot mark this Unit {0} while it is reserved by a buyer closing.").format(outcome), frappe.ValidationError)
 
 
@@ -673,16 +818,25 @@ def _complete_availability_action(lead_doc, action, payload):
     allowed = {"Still Available", "Temporarily Unavailable", "Re-price", "Review Documents", "Withdrawn", "Sold Elsewhere"}
     if outcome not in allowed:
         frappe.throw(_("Select an availability verification result."), frappe.ValidationError)
+    _assert_not_reserved(unit, outcome)
     if outcome == "Review Documents":
         _assert_not_reserved(unit, outcome)
         _set_listing_status(unit, LISTING_DOCUMENTS_PENDING, _("Owner documents require review."))
         _save_owner_unit(unit)
         next_action = _automatic_unit_successor(lead_doc, unit, source_action=action.name)
     elif outcome == "Still Available":
-        _apply_unit_fields(unit, payload.get("updated_prices") or {})
+        updates = _parse_object(payload.get("updated_prices") or {}, _("Updated prices"))
+        _apply_unit_fields(unit, updates)
+        if any(value not in (None, "") for value in updates.values()):
+            sides = _price_payload_sides(unit, updates)
+            if "Buy" in sides:
+                from real_estate_crm_customs.real_estate_crm_customs.doctype.real_estate_unit.real_estate_unit import set_financial_values
+                set_financial_values(unit)
+            _approve_price_sides(unit, sides)
         errors = _listing_gate_errors(unit)
         if errors:
             frappe.throw(_("Choose Review Documents to renew this listing: {0}").format("; ".join(errors)), frappe.ValidationError)
+        unit.reentry_hold = 0
         _mark_listed(unit, _("Availability confirmed by Owner."))
         _save_owner_unit(unit)
         next_action = _automatic_unit_successor(lead_doc, unit, source_action=action.name)
@@ -696,8 +850,9 @@ def _complete_availability_action(lead_doc, action, payload):
         _save_owner_unit(unit)
         next_action = {"action_type": "Call", "purpose": "Availability Verification", "unit": unit.name, "scheduled_start": unit.next_verification_due}
     elif outcome == "Re-price":
+        _reset_reprice_sides(unit, payload)
         unit.pricing_method = "Agent Pricing"
-        _set_listing_status(unit, LISTING_PRICING_REQUESTED, _("Owner requested repricing during availability verification."))
+        _set_listing_status(unit, _repricing_listing_status(unit), _("Owner requested repricing during availability verification."))
         _save_owner_unit(unit)
         next_action = {"action_type": "Agent Pricing", "purpose": "Price Proposal", "unit": unit.name, "scheduled_start": now_datetime()}
     else:
@@ -710,6 +865,15 @@ def _complete_availability_action(lead_doc, action, payload):
 
 def _automatic_unit_successor(lead_doc, unit, source_action=None):
     status = unit.get("listing_status")
+    if unit.get("status") not in (None, "", "Available"):
+        return None
+    if _as_int(unit.get("reentry_hold")):
+        return {"action_type": "Call", "purpose": "Availability Verification", "unit": unit.name, "scheduled_start": now_datetime()}
+    if status == LISTING_LISTED:
+        if any(unit.get("sale_price_status" if side == "Buy" else "rent_price_status") == "Proposed" for side in _listing_sides(unit)):
+            return {"action_type": "Price Decision", "purpose": "Price Decision", "unit": unit.name, "scheduled_start": now_datetime()}
+        if any(not _side_price_approved(unit, side) for side in _listing_sides(unit)):
+            return {"action_type": "Price Decision", "purpose": "Collect Owner Price", "unit": unit.name, "scheduled_start": now_datetime()}
     mapping = {
         LISTING_PRICING_REQUESTED: (("Price Decision", "Collect Owner Price", now_datetime()) if unit.get("pricing_method") == "Owner Price" else ("Agent Pricing", "Price Proposal", now_datetime())),
         LISTING_PRICE_PROPOSED: ("Price Decision", "Price Decision", now_datetime()),
@@ -792,12 +956,10 @@ def reconcile_owner_lead_rollup(lead, action_label="Owner listing workflow rollu
         limit_page_length=0,
     )
     target = None
-    if any(unit.status in ("Sold", "Rented") and unit.sold_interest for unit in units):
-        target = "Closed Won"
-    elif any(unit.status == "Reserved" for unit in units):
+    if any(unit.status == "Reserved" for unit in units):
         target = "Closing"
     else:
-        names = [unit.name for unit in units]
+        names = [unit.name for unit in units if unit.status == "Available" and unit.listing_status not in (LISTING_OFF_MARKET, LISTING_WITHDRAWN)]
         negotiating = False
         if names and frappe.db.exists("DocType", "Lead Interest"):
             negotiating = bool(
@@ -808,12 +970,14 @@ def reconcile_owner_lead_rollup(lead, action_label="Owner listing workflow rollu
             )
         if negotiating:
             target = "Negotiating"
-        elif any(unit.listing_status in (LISTING_LISTED, LISTING_VERIFICATION_DUE, LISTING_OFF_MARKET) for unit in units):
+        elif any(unit.status == "Available" and unit.listing_status in (LISTING_LISTED, LISTING_VERIFICATION_DUE) for unit in units):
             target = OWNER_LEAD_STATUS_LISTED
-        elif any(unit.listing_status == LISTING_DOCUMENTS_PENDING for unit in units):
+        elif any(unit.status == "Available" and unit.listing_status == LISTING_DOCUMENTS_PENDING for unit in units):
             target = OWNER_LEAD_STATUS_DOCUMENTS
-        elif any(unit.listing_status in (LISTING_PRICING_REQUESTED, LISTING_PRICE_PROPOSED) for unit in units):
+        elif any(unit.status == "Available" and unit.listing_status in (LISTING_PRICING_REQUESTED, LISTING_PRICE_PROPOSED) for unit in units):
             target = OWNER_LEAD_STATUS_PRICING
+        elif any(unit.status in ("Sold", "Rented") and unit.sold_interest for unit in units):
+            target = "Closed Won"
         else:
             target = _owner_origin_status(lead_doc)
     if lead_doc.get("status") != target:
@@ -884,7 +1048,7 @@ def _owner_action_definitions(lead_doc):
 
 
 def _unit_action_definitions(unit):
-    if unit.get("status") != "Available":
+    if unit.get("status") != "Available" or unit.get("closing_interest") or unit.get("sold_interest"):
         return []
     listing_status = unit.get("listing_status")
     mapping = {
@@ -907,11 +1071,18 @@ def _unit_action_definitions(unit):
     if listing_status == LISTING_PRICING_REQUESTED and unit.get("pricing_method") == "Owner Price":
         return [{"action_type": "Price Decision", "purpose": "Collect Owner Price", "scope_type": "Unit", "unit": unit.name}]
     values = mapping.get(listing_status, [])
+    if listing_status in (LISTING_LISTED, LISTING_VERIFICATION_DUE):
+        if any(not _side_price_approved(unit, side) for side in _listing_sides(unit)):
+            values = values + [{"action_type": "Price Decision", "purpose": "Collect Owner Price"}, {"action_type": "Agent Pricing", "purpose": "Price Proposal"}]
+        if any(unit.get("sale_price_status" if side == "Buy" else "rent_price_status") == "Proposed" for side in _listing_sides(unit)):
+            values = values + [{"action_type": "Price Decision", "purpose": "Price Decision"}]
     return [{**value, "scope_type": "Unit", "unit": unit.name} for value in values]
 
 
 def _unit_card(unit, lead):
-    action = _open_unit_action(unit.name)
+    action = _open_unit_action(unit.name) if unit.get("status") == "Available" and not unit.get("closing_interest") and not unit.get("sold_interest") else None
+    if action and not _action_current_for_unit(action, unit):
+        action = None
     if action:
         action = _transition_due(action)
     from real_estate_crm_customs.inventory_readiness import inventory_readiness
@@ -920,7 +1091,15 @@ def _unit_card(unit, lead):
         "name": unit.name,
         "fast_selling": unit.get("fast_selling"),
         "readiness": inventory_readiness(unit),
+        "side_readiness": {side: inventory_readiness(unit, deal_type=side) for side in _listing_sides(unit)},
+        "listing_purpose": unit.get("listing_purpose"),
+        "sale_price_status": unit.get("sale_price_status") or "Pending",
+        "rent_price_status": unit.get("rent_price_status") or "Pending",
+        "reentry_hold": unit.get("reentry_hold"),
         "unit_number": unit.get("unit_number"),
+        "delivery_date": unit.get("delivery_date"),
+        "delivery_status": unit.get("delivery_status"),
+        "delivery_timing_status": unit.get("delivery_timing_status"),
         "sku": unit.get("sku"),
         "project": unit.get("project"),
         "destination": unit.get("destination"),
@@ -957,6 +1136,8 @@ def get_owner_workflow_context(lead):
         "current_action": _serialize_action(open_action),
         "allowed_actions": [] if open_action else _owner_action_definitions(lead_doc),
         "units": [_unit_card(unit, lead) for unit in units],
+        "won_count": sum(bool(unit.get("sold_interest")) and unit.get("status") in ("Sold", "Rented") for unit in units),
+        "market": _market_rules(),
         "call_facts": {
             "no_answer_consecutive_count": _as_int(lead_doc.get("no_answer_consecutive_count")),
             "no_answer_total_count": _as_int(lead_doc.get("no_answer_total_count")),
@@ -1021,11 +1202,18 @@ def submit_owner_action(lead, payload, client_request_id=None, expected_modified
         action_type = payload.get("action_type")
         purpose = payload.get("purpose")
         unit = payload.get("unit")
+        if unit:
+            _lock_unit(unit)
         _assert_action_definition(action_type, purpose)
         allowed = _unit_action_definitions(_owner_unit(unit, lead)) if unit else _owner_action_definitions(lead_doc)
         if not any(item["action_type"] == action_type and item["purpose"] == purpose for item in allowed):
             frappe.throw(_("This action is not allowed at the current Owner workflow stage."), frappe.PermissionError)
         action = _create_owner_action(lead_doc, action_type, purpose, now_datetime(), unit=unit, notes=payload.get("notes"))
+    if action.get("scope_type") == "Unit":
+        _lock_unit(action.unit)
+        current_unit = _owner_unit(action.unit, lead)
+        if not _action_current_for_unit(action, current_unit):
+            frappe.throw(_("This Owner action is stale or the Unit is reserved, sold or rented. Reload before proceeding."), frappe.ValidationError)
     if action.get("scope_type") == "Lead" and getattr(_open_lead_action(lead), "name", None) != action.name:
         frappe.throw(_("This is not the current Owner lead action."), frappe.ValidationError)
     if action.get("scope_type") == "Unit" and getattr(_open_unit_action(action.unit), "name", None) != action.name:
@@ -1056,6 +1244,10 @@ def reschedule_owner_action(lead, action_name, scheduled_start, reason=None):
     action = _action_doc(action_name, lead)
     if not _is_owner_action(action) or action.workflow_status not in OWNER_ACTION_OPEN_STATUSES:
         frappe.throw(_("Only an open Owner action can be rescheduled."), frappe.ValidationError)
+    if action.get("scope_type") == "Unit":
+        _lock_unit(action.unit)
+        if not _action_current_for_unit(action, _owner_unit(action.unit, lead)):
+            frappe.throw(_("This Owner Unit action is no longer applicable."), frappe.ValidationError)
     starts = get_datetime(scheduled_start)
     if starts <= now_datetime():
         frappe.throw(_("The rescheduled time must be in the future."), frappe.ValidationError)
@@ -1103,30 +1295,93 @@ def reactivate_owner_unit(unit, reason):
 
 
 def unit_is_buyer_eligible(unit):
-    """Authoritative visibility gate for a Unit owned by an Owner Lead.
-
-    Blank lifecycle status is deliberately allowed for historical/primary data.
-    New Owner Units receive a nonblank status before they can be selected.
-    """
+    """Live Owner availability gate; release holds never receive routine grace."""
+    if isinstance(unit, str):
+        unit = frappe.db.get_value("Real Estate Unit", unit,
+            ["owner_lead", "listing_status", "next_verification_due", "status", "closing_interest", "sold_interest", "reentry_hold"], as_dict=True)
     if not unit:
         return False
-    if isinstance(unit, str):
-        unit = frappe.db.get_value(
-            "Real Estate Unit", unit, ["owner_lead", "listing_status", "next_verification_due"], as_dict=True
-        )
-    if not unit or not unit.get("owner_lead"):
+    if unit.get("status") != "Available" or unit.get("closing_interest") or unit.get("sold_interest") or _as_int(unit.get("reentry_hold")):
+        return False
+    if not unit.get("owner_lead"):
         return True
-    status = unit.get("listing_status")
-    if not status:
-        return True
-    if status == LISTING_LISTED:
-        return True
-    if status != LISTING_VERIFICATION_DUE:
+    if unit.get("listing_status") not in (LISTING_LISTED, LISTING_VERIFICATION_DUE):
         return False
     due = unit.get("next_verification_due")
-    # Grace period intentionally applies only while the agent resolves a due
-    # verification; an overdue stale listing is never matched to new Buyers.
     return bool(due and getdate(due) >= add_to_date(getdate(nowdate()), days=-14))
+
+
+def _repricing_listing_status(unit):
+    if _market_rules().get("independent_pricing", True) and not _shared_listing_gate_errors(unit) and any(_side_price_approved(unit, side) for side in _listing_sides(unit)):
+        return LISTING_LISTED
+    return LISTING_PRICING_REQUESTED
+
+
+def _reset_reprice_sides(unit, payload):
+    sides = set(payload.get("reprice_sides") or _listing_sides(unit))
+    if not sides or not sides <= _listing_sides(unit):
+        frappe.throw(_("Select applicable transactions to reprice."), frappe.ValidationError)
+    for side in sides:
+        unit.set("sale_price_status" if side == "Buy" else "rent_price_status", "Pending")
+    # Shared verified proof and the other side's approval survive repricing.
+
+
+def _action_current_for_unit(action, unit):
+    return any(item["action_type"] == action.get("action_type") and item["purpose"] == action.get("purpose")
+               for item in _unit_action_definitions(unit))
+
+
+def suspend_owner_actions(unit):
+    """Internal reservation hook. Accept the already locked Unit document."""
+    if not unit.get("owner_lead"):
+        return []
+    names = frappe.get_all("Lead Action Execution", filters={"unit": unit.name, "scope_type": "Unit", "workflow_status": ["in", list(OWNER_ACTION_OPEN_STATUSES)]}, pluck="name", limit_page_length=0)
+    suspended = []
+    for name in names:
+        action = _action_doc(name, unit.owner_lead)
+        if not _is_owner_action(action):
+            continue
+        action.workflow_status = "Cancelled"
+        action.completed_at = now_datetime()
+        action.completed_by = frappe.session.user
+        action.outcome = "Cancelled"
+        action.result_note = _("Owner action suspended by the exclusive Unit reservation; reconcile on release.")
+        action.save(ignore_permissions=True)
+        _set_event_state(action, "Closed")
+        suspended.append(name)
+    return suspended
+
+
+def resume_owner_actions(unit):
+    """Internal cancellation/lease-release hook; never clears a re-entry hold."""
+    if not unit.get("owner_lead") or unit.get("status") != "Available":
+        return None
+    existing = _open_unit_action(unit.name)
+    if existing and _action_current_for_unit(existing, unit):
+        return existing
+    if existing:
+        suspend_owner_actions(unit)
+    lead = _owner_lead(unit.owner_lead, write=False)
+    if _as_int(unit.get("reentry_hold")):
+        spec = {"action_type": "Call", "purpose": "Availability Verification", "unit": unit.name, "scheduled_start": now_datetime()}
+    else:
+        spec = _automatic_unit_successor(lead, unit)
+    return _create_successor(lead, spec)
+
+
+def reconcile_owner_terms_actions(unit):
+    """Normal Unit edits invalidate only changed price sides, then reconcile work."""
+    if not unit.get("owner_lead") or unit.get("status") != "Available":
+        return
+    existing = _open_unit_action(unit.name)
+    pending_price = any(not _side_price_approved(unit, side) for side in _listing_sides(unit))
+    routine_verification = existing and existing.get("action_type") == "Call" and existing.get("purpose") == "Availability Verification"
+    if existing and (not _action_current_for_unit(existing, unit) or (routine_verification and pending_price and not _as_int(unit.get("reentry_hold")))):
+        suspend_owner_actions(unit)
+        existing = None
+    if not existing:
+        resume_owner_actions(unit)
+    reconcile_owner_lead_rollup(unit.owner_lead, "Owner Unit terms changed")
 
 
 @frappe.whitelist()
