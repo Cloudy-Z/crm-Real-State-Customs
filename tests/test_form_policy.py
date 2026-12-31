@@ -233,12 +233,15 @@ class FormPolicyTest(unittest.TestCase):
         self.p._catalog = lambda: self.catalog
         prior = self.p.get_configuration()
         policy = {**prior["market"], "handover_mode": "Calendar", "resale_rent": False}
+        rechecks = []
+        self.p._schedule_listing_recheck = lambda: rechecks.append(self.doc.revision)
         published = self.p.save_configuration([], "r1", json.dumps(policy))
         self.assertEqual(self.p.get_form_schema("Interest")["market"], policy)
         self.assertNotEqual(published["revision"], "r1")
         with self.assertRaises(ValueError):
             self.p.save_configuration([], "r1", policy)
         self.assertEqual(self.p.restore_configuration(published["revision"])["market"], prior["market"])
+        self.assertEqual(rechecks, [published["revision"], self.doc.revision])
         for invalid in [{"buy_scope": "Rent"}, {"resale_rent": 1}, {"handover_mode": ""}, {"other": True}]:
             with self.assertRaises(ValueError):
                 self.p.normalize_market(invalid)

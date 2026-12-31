@@ -116,6 +116,9 @@
     "building_design",
     "payment_sheet",
     "unit_photo",
+    "website_documents",
+    "list_on_website",
+    "website_unlisted_reason",
     "buyer_interest_section",
     "active_buyer_interest_count",
     "column_break_buyer_interest",
@@ -795,7 +798,7 @@
     {
       "fieldname": "inventory_evidence_section",
       "fieldtype": "Section Break",
-      "label": "Internal Inventory Evidence"
+      "label": "Listing Documents"
     },
     {
       "fieldname": "installments_status",
@@ -815,19 +818,46 @@
       "fieldname": "building_design",
       "fieldtype": "Attach",
       "label": "Building Design",
-      "description": "Private, Unit-specific building design; required in the internal packet when the Unit is not delivered yet."
+      "description": "Private, Unit-specific design. The Listing Document Policy determines when this is needed."
     },
     {
       "fieldname": "payment_sheet",
       "fieldtype": "Attach",
       "label": "Payment Sheet",
-      "description": "Private Unit payment schedule; required for readiness while installments remain."
+      "description": "Private Unit payment schedule. Website rules do not prevent internal intake."
     },
     {
       "fieldname": "unit_photo",
       "fieldtype": "Attach Image",
       "label": "Unit Photo",
-      "description": "Private Unit-specific photo; at least one required once Delivery Date is today or earlier."
+      "description": "Private Unit-specific photo. The Listing Document Policy determines when this is needed."
+    },
+    {
+      "fieldname": "website_documents",
+      "fieldtype": "Table",
+      "label": "Additional Listing Documents",
+      "options": "Real Estate Website Document",
+      "no_copy": 1,
+      "print_hide": 1,
+      "description": "Use the document keys published by the CRM manager. Attach private files only."
+    },
+    {
+      "fieldname": "list_on_website",
+      "fieldtype": "Check",
+      "label": "List on Website",
+      "default": "0",
+      "no_copy": 1,
+      "search_index": 1,
+      "description": "Opt in to website listing eligibility. This does not make attachments public."
+    },
+    {
+      "fieldname": "website_unlisted_reason",
+      "fieldtype": "Small Text",
+      "label": "Website Listing Paused",
+      "read_only": 1,
+      "no_copy": 1,
+      "print_hide": 1,
+      "depends_on": "eval:doc.website_unlisted_reason && !doc.list_on_website"
     },
     {
       "fieldname": "buyer_interest_section",
@@ -869,7 +899,7 @@
     }
   ],
   "links": [],
-  "modified": "2026-12-29 20:43:00.000000",
+  "modified": "2026-12-31 17:01:00.000000",
   "modified_by": "Administrator",
   "module": "Real Estate CRM Customs",
   "name": "Real Estate Unit",

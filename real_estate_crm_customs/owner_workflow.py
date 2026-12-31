@@ -579,10 +579,21 @@ def _create_owner_unit(lead_doc, unit_data, pricing_method=None):
         and not field.read_only
         and field.fieldname not in UNIT_CREATION_FORBIDDEN_FIELDS
     }
+    # Never widen the generic Table allowlist: legal proofs and approvals have
+    # their own workflow. New marketing rows cannot carry a child name/parent.
+    documents = data.pop("website_documents", [])
+    if not isinstance(documents, list) or len(documents) > 100 or any(
+        not isinstance(row, dict) or set(row) != {"document_key", "file"}
+        or not all(isinstance(v, str) and v.strip() for v in row.values())
+        for row in documents
+    ):
+        frappe.throw(_("Invalid additional listing document."), frappe.ValidationError)
     unknown = sorted(set(data) - allowed)
     if unknown:
         frappe.throw(_("Unit data includes unavailable or system-managed fields: {0}.").format(", ".join(unknown)), frappe.PermissionError)
     doc_data = {key: value for key, value in data.items() if key in allowed}
+    if documents:
+        doc_data["website_documents"] = documents
     doc_data.update({
         "doctype": "Real Estate Unit",
         "owner_lead": lead_doc.name,
@@ -673,8 +684,12 @@ def _complete_owner_action(lead_doc, action, payload):
             next_action = _next_action_payload(payload)
 
     elif action.action_type == "Meeting":
-        outcome = outcome or "Completed"
-        next_action = _next_action_payload(payload)
+        if outcome == "Rescheduled":
+            frappe.throw(_("Use Reschedule Owner Action and select a future date and time."), frappe.ValidationError)
+        if outcome not in {"Completed", "Cancelled"}:
+            frappe.throw(_("Select Completed or Cancelled for the Owner meeting result."), frappe.ValidationError)
+        if outcome == "Completed":
+            next_action = _next_action_payload(payload)
 
     elif action.action_type == "Add Property":
         if not payload.get("unit_data"):
@@ -922,7 +937,8 @@ def _create_successor(lead_doc, specification, source_action=None):
 
 
 def _complete_action_record(action, outcome, result_note, payload, client_request_id=None):
-    action.workflow_status = "Completed"
+    cancelled_meeting = action.action_type == "Meeting" and outcome == "Cancelled"
+    action.workflow_status = "Cancelled" if cancelled_meeting else "Completed"
     action.started_at = action.get("started_at") or now_datetime()
     action.completed_at = now_datetime()
     action.completed_by = frappe.session.user
@@ -931,7 +947,7 @@ def _complete_action_record(action, outcome, result_note, payload, client_reques
     action.result_data = json.dumps(payload)
     action.client_request_id = client_request_id
     action.save(ignore_permissions=True)
-    _set_event_state(action, "Closed")
+    _set_event_state(action, "Cancelled" if cancelled_meeting else "Closed")
 
 
 def _owner_origin_status(lead_doc):
@@ -1237,18 +1253,35 @@ def submit_owner_action(lead, payload, client_request_id=None, expected_modified
 
 
 @frappe.whitelist()
-def reschedule_owner_action(lead, action_name, scheduled_start, reason=None):
+def reschedule_owner_action(lead, action_name, scheduled_start, reason=None, client_request_id=None, expected_modified=None):
     """Close an Owner action as rescheduled and create exactly one replacement."""
     lead_doc = _owner_lead(lead)
     _lock_lead(lead)
     action = _action_doc(action_name, lead)
+    if (client_request_id and _is_owner_action(action) and action.workflow_status == "Rescheduled"
+            and action.get("client_request_id") == client_request_id and action.get("successor_action")):
+        successor = _action_doc(action.successor_action, lead)
+        return {"action": _serialize_action(action), "successor_action": _serialize_action(successor), "context": get_owner_workflow_context(lead), "idempotent": True}
     if not _is_owner_action(action) or action.workflow_status not in OWNER_ACTION_OPEN_STATUSES:
         frappe.throw(_("Only an open Owner action can be rescheduled."), frappe.ValidationError)
+    if expected_modified and str(action.modified) != str(expected_modified):
+        frappe.throw(_("This action was changed by another user. Reload the Owner lead."), frappe.ValidationError)
+    _assert_action_definition(action.action_type, action.purpose)
     if action.get("scope_type") == "Unit":
         _lock_unit(action.unit)
         if not _action_current_for_unit(action, _owner_unit(action.unit, lead)):
             frappe.throw(_("This Owner Unit action is no longer applicable."), frappe.ValidationError)
-    starts = get_datetime(scheduled_start)
+        current = _open_unit_action(action.unit)
+    else:
+        current = _open_lead_action(lead)
+    if getattr(current, "name", None) != action.name:
+        frappe.throw(_("This is not the current Owner action. Reload before rescheduling."), frappe.ValidationError)
+    if not scheduled_start:
+        frappe.throw(_("Select a future date and time to reschedule the Owner action."), frappe.ValidationError)
+    try:
+        starts = get_datetime(scheduled_start)
+    except (TypeError, ValueError, OverflowError):
+        frappe.throw(_("Select a valid future date and time to reschedule the Owner action."), frappe.ValidationError)
     if starts <= now_datetime():
         frappe.throw(_("The rescheduled time must be in the future."), frappe.ValidationError)
     action.workflow_status = "Rescheduled"
@@ -1256,6 +1289,8 @@ def reschedule_owner_action(lead, action_name, scheduled_start, reason=None):
     action.completed_by = frappe.session.user
     action.outcome = "Rescheduled"
     action.result_note = reason
+    action.result_data = json.dumps({"scheduled_start": str(starts), "reason": reason})
+    action.client_request_id = client_request_id
     action.save(ignore_permissions=True)
     _set_event_state(action, "Closed")
     successor = _create_owner_action(
@@ -1266,6 +1301,7 @@ def reschedule_owner_action(lead, action_name, scheduled_start, reason=None):
         unit=action.get("unit"),
         notes=reason,
         source_action=action.name,
+        allow_existing=False,
     )
     action.successor_action = successor.name
     action.save(ignore_permissions=True)

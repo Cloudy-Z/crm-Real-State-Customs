@@ -118,6 +118,9 @@ class RealEstateUnit(Document):
     def on_update(self):
         from real_estate_crm_customs.inventory_readiness import attach_inventory_evidence
         attach_inventory_evidence(self)
+        if self.get("website_documents"):
+            from real_estate_crm_customs.listing_evidence import attach_extra_evidence
+            attach_extra_evidence(self)
         if not unit_mutation_active() and self.get("owner_lead") and _changed(self, "listing_purpose", *(FINANCIAL_INPUT_FIELDS + ("rental_monthly_rate", "rental_daily_rate"))):
             from real_estate_crm_customs.owner_workflow import reconcile_owner_terms_actions
             reconcile_owner_terms_actions(self)
@@ -131,6 +134,8 @@ class RealEstateUnit(Document):
         validate_unit_policy(self)
         validate_inventory_evidence(self)
         invalidate_owner_price_approvals(self)
+        from real_estate_crm_customs.website_listing import validate_website_listing
+        validate_website_listing(self)
 
 
 def initialize_owner_intake(doc):
@@ -403,6 +408,19 @@ def validate_closing_state_mutation(doc):
         )
 
 
+def _owner_evidence_snapshot(doc):
+    """Compare persisted child values, not Python object identities (v16).
+
+    Frappe stamps modified/modified_by on every save, even for untouched
+    children. Keep row names/order, parent, all proof fields and custom columns.
+    """
+    result = []
+    for row in doc.get("owner_documents") or []:
+        values = row.get_valid_dict(convert_dates_to_str=True, ignore_virtual=True)
+        result.append({key: value for key, value in values.items() if key not in ("modified", "modified_by")})
+    return result
+
+
 def validate_owner_listing_mutation(doc):
     """Owner listing state is changed only by the Owner workflow service.
 
@@ -413,6 +431,16 @@ def validate_owner_listing_mutation(doc):
     if doc.is_new() or unit_mutation_active():
         return
     changed = {fieldname for fieldname in OWNER_WORKFLOW_CONTROLLED_FIELDS if doc.has_value_changed(fieldname)}
+    previous = doc.get_doc_before_save()
+    if previous and "owner_documents" in changed and _owner_evidence_snapshot(previous) == _owner_evidence_snapshot(doc):
+        changed.remove("owner_documents")
+    # An immediate save on the same ORM instance after insert still has None
+    # for blank numeric projections that v16 persisted as zero. Keep that zero;
+    # never accept changes to a nonzero commission or proposal.
+    for key in ("listing_commission_percent", "proposed_over_price", "proposed_daily_rent", "proposed_monthly_rent"):
+        if previous and key in changed and previous.get(key) == 0 and doc.get(key) is None:
+            doc.set(key, previous.get(key))
+            changed.remove(key)
     if changed:
         labels = ", ".join(doc.meta.get_label(fieldname) for fieldname in sorted(changed))
         frappe.throw(

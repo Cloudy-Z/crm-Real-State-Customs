@@ -28,6 +28,7 @@ scheduler_events = {
     "daily": [
         "real_estate_crm_customs.real_estate_crm_customs.doctype.real_estate_unit.real_estate_unit.refresh_delivery_statuses",
         "real_estate_crm_customs.owner_workflow.run_daily_listing_verification",
+        "real_estate_crm_customs.website_listing.recheck_listed",
     ],
 }
 
@@ -60,8 +61,10 @@ doc_events = {
     },
     "File": {
         "on_update": "real_estate_crm_customs.reverse_matching.on_file_change",
-        "on_change": "real_estate_crm_customs.reverse_matching.on_file_change",
-        "after_delete": "real_estate_crm_customs.reverse_matching.on_file_change",
+        "on_change": ["real_estate_crm_customs.reverse_matching.on_file_change",
+                      "real_estate_crm_customs.website_listing.on_file_change"],
+        "after_delete": ["real_estate_crm_customs.reverse_matching.on_file_change",
+                         "real_estate_crm_customs.website_listing.on_file_change"],
     },
 }
 

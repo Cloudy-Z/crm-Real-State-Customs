@@ -54,15 +54,21 @@ def within_delivery_deadline(actual, deadline):
         return False
 
 
+DELIVERY_LABELS = {
+    "confirmed": "Ready to Move", "future": "Off Plan", "current": "Due this month",
+    "past": "Overdue", "legacy": "Legacy Ready (Unconfirmed)",
+}
+
+
 def delivery_state(expected, today, confirmed=False, mode="Confirmed", legacy_ready=False):
     month, current = delivery_month(expected), delivery_month(today)
-    timing = None if not month else "Off Plan" if month > current else "Due this month" if month == current else "Overdue"
+    timing = DELIVERY_LABELS["future" if month > current else "current" if month == current else "past"] if month else None
     if confirmed:
-        return {"delivery_status": "Ready to Move", "delivery_timing_status": timing}
+        return {"delivery_status": DELIVERY_LABELS["confirmed"], "delivery_timing_status": timing}
     if mode == "Calendar" and month and month <= current:
-        status = "Ready to Move"
+        status = DELIVERY_LABELS["confirmed"]
     elif legacy_ready:
-        status = "Legacy Ready (Unconfirmed)"
+        status = DELIVERY_LABELS["legacy"]
     else:
         status = timing
     return {"delivery_status": status, "delivery_timing_status": timing}

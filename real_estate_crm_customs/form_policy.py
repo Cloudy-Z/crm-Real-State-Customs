@@ -4,6 +4,8 @@ import json
 from collections import defaultdict
 from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation
+from importlib import import_module
+from types import SimpleNamespace
 from uuid import uuid4
 
 import frappe
@@ -25,8 +27,43 @@ TYPE_FIELDS = [
     "room_counts_applicable",
     "can_exist_outside_compound",
 ]
-ATTRS = {"mode": "Default", "label": "", "position": 0, "column": 0}
+BASE_ATTRS = {"mode": "Default", "label": "", "position": 0, "column": 0}
+PRESENTATION_ATTRS = {"widget": "", "grid_columns": 0, "badge": ""}
+ATTRS = {**BASE_ATTRS, **PRESENTATION_ATTRS}
 RULE_KEYS = {"scope", "target", "context", "inventory_type", "field_key", *ATTRS}
+IDENTITY_FIELDS = {
+    "unit_category",
+    "inventory_type",
+    "physical_unit_type",
+    "destination",
+}
+PRESENTATION_FIELDS = IDENTITY_FIELDS | {
+    "developer",
+    "project",
+    "finishing_type",
+    "bedrooms",
+    "bathrooms",
+    "fast_selling",
+    "has_nanny_room",
+    "has_driver_room",
+    "has_storage_room",
+    "has_parking",
+    "room_counts_confirmed",
+    "is_empty_land",
+    "over_type",
+    "maintenance_included",
+    "installments_status",
+    "area_uom",
+    "listing_purpose",
+    "pricing_method",
+}
+BUYER_PRESENTATION_FIELDS = {
+    "unit_category": ("Unit Category", 10),
+    "inventory_type": ("Inventory source", 20),
+    "unit_type": ("Unit Type", 30),
+    "destination": ("Destination", 40),
+    "deal_type": ("Buy or Rent", 5),
+}
 BUYER_FIELDS = {
     "developer": "Developer",
     "project": "Compound",
@@ -37,9 +74,22 @@ BUYER_FIELDS = {
 }
 GEOGRAPHY = {"project", "developer"}
 ROOMS = {"bedrooms", "bathrooms"}
-DIMENSIONS = {"bua", "land_area", "garden_area", "roof_area", "terrace_area", "number_of_floors"}
+DIMENSIONS = {
+    "bua",
+    "land_area",
+    "garden_area",
+    "roof_area",
+    "terrace_area",
+    "number_of_floors",
+}
 NUMERIC = DIMENSIONS | ROOMS | {"floor"}
-FLAGS = {"fast_selling", "has_driver_room", "has_storage_room", "has_nanny_room", "has_parking"}
+FLAGS = {
+    "fast_selling",
+    "has_driver_room",
+    "has_storage_room",
+    "has_nanny_room",
+    "has_parking",
+}
 LAND_OMISSIONS = {
     "floor",
     "number_of_floors",
@@ -87,6 +137,7 @@ def _catalog():
             ("Property Details", 2, UNIT_DIMENSION_FIELDS),
             ("Property Details", 3, UNIT_SPEC_FIELDS),
             ("Additional Flags", 0, UNIT_EXTRA_FIELDS),
+            ("Listing choices", 0, ["listing_purpose", "pricing_method"]),
             ("Financial Information", 0, UNIT_FINANCE_FIELDS),
         ):
             for rank, key in enumerate(keys, 1):
@@ -94,6 +145,9 @@ def _catalog():
                     continue
                 modes = ["Default"]
                 help_text = "Label and order only. Existing workflow requirements still apply."
+                presentation_only = key in {"listing_purpose", "pricing_method"}
+                if presentation_only:
+                    help_text = "Presentation only. Identity, position and workflow locks remain unchanged."
                 if key in GEOGRAPHY | NUMERIC | FLAGS:
                     modes += ["Optional", "Hidden", "Read Only"]
                     help_text = "Only applies when the Unit Type supports this field."
@@ -114,8 +168,24 @@ def _catalog():
                         "modes": modes,
                         "section": section,
                         "help": help_text,
+                        "presentation_only": presentation_only,
+                        **_presentation_catalog(key, meta.get_field(key)),
                     }
                 )
+    for key, (label, position) in BUYER_PRESENTATION_FIELDS.items():
+        result["Interest"].append(
+            {
+                "key": key,
+                "label": label,
+                "column": 0,
+                "position": position,
+                "modes": ["Default"],
+                "section": "Buyer classification",
+                "presentation_only": True,
+                "help": "Presentation only. Classification, Destination and transaction identities stay locked.",
+                **_presentation_catalog(key, interest=True),
+            }
+        )
     for rank, (key, label) in enumerate(BUYER_FIELDS.items(), 5):
         result["Interest"].append(
             {
@@ -126,9 +196,32 @@ def _catalog():
                 "modes": ["Default", "Optional", "Required", "Hidden"],
                 "section": "Buyer preferences",
                 "help": "Required on final submission, never to run a Smart Match search.",
+                **_presentation_catalog(key, interest=True),
             }
         )
     return result
+
+
+def _presentation_catalog(key, field=None, *, interest=False):
+    allowed = (
+        (set(BUYER_PRESENTATION_FIELDS) | (set(BUYER_FIELDS) - {"delivery_date"}))
+        if interest
+        else PRESENTATION_FIELDS
+    )
+    if key not in allowed or (
+        not interest
+        and (not field or field.fieldtype not in {"Link", "Select", "Check", "Int"} or field.read_only)
+    ):
+        return {}
+    # Search on Destination is a searchable card grid, never a different picker.
+    widgets = (
+        ["", "cards", "search"] if key == "destination" else ["", "cards", "pills", "segmented", "search"]
+    )
+    return {
+        "widgets": widgets,
+        "grid_columns": [0, 1, 2, 3, 4],
+        "badges": ["", "show", "hide"],
+    }
 
 
 def _array(value, limit):
@@ -163,7 +256,15 @@ def _normalize(rules, catalog):
             _invalid("Unknown configuration attribute.")
         row = {
             key: _text(raw.get(key, ATTRS.get(key, "")), 60 if key == "label" else 140)
-            for key in ("scope", "target", "inventory_type", "context", "field_key", "mode", "label")
+            for key in (
+                "scope",
+                "target",
+                "inventory_type",
+                "context",
+                "field_key",
+                "mode",
+                "label",
+            )
         }
         scope, target, source, context, key = identity = tuple(
             row[k] for k in ("scope", "target", "inventory_type", "context", "field_key")
@@ -177,33 +278,86 @@ def _normalize(rules, catalog):
             _invalid("Unsupported field or mode for this workflow.")
         if any(c in row["label"] for c in "<>{}"):
             _invalid("Field labels must be plain text without markup or templates.")
-        for attr, maximum in (("column", 3 if field["column"] else 0), ("position", 999)):
+        for attr, maximum in (
+            ("column", 3 if field["column"] else 0),
+            ("position", 999),
+        ):
             val = raw.get(attr, 0)
             if type(val) is not int or not 0 <= val <= maximum:
                 _invalid("Invalid column or position for this field.")
             row[attr] = val
+        if field.get("presentation_only") and any(
+            row[attr] != default for attr, default in BASE_ATTRS.items()
+        ):
+            _invalid("This field supports presentation changes only; identity and order cannot be changed.")
+        for attr, choices in (
+            ("widget", field.get("widgets", [""])),
+            ("badge", field.get("badges", [""])),
+        ):
+            value = raw.get(attr, "")
+            if type(value) is not str or value not in choices:
+                _invalid("Unsupported presentation setting for this field.")
+            if value:
+                row[attr] = value
+        grid = raw.get("grid_columns", 0)
+        if type(grid) is not int or grid not in field.get("grid_columns", [0]):
+            _invalid("Grid columns must be an allowed whole number from 0 to 4.")
+        if grid:
+            row["grid_columns"] = grid
         if identity in seen:
             _invalid("Duplicate field override for this scope and workflow.")
         seen.add(identity)
-        if any(row[attr] != default for attr, default in ATTRS.items()):
+        if any(row.get(attr, default) != default for attr, default in ATTRS.items()):
             result.append(row)
     for scope, dt in (("Type", TYPE), ("Category", CATEGORY)):
         names = {r["target"] for r in result if r["scope"] == scope}
         if names and names != set(
-            frappe.get_list(dt, filters={"name": ["in", sorted(names)]}, pluck="name", limit_page_length=0)
+            frappe.get_list(
+                dt,
+                filters={"name": ["in", sorted(names)]},
+                pluck="name",
+                limit_page_length=0,
+            )
         ):
             _invalid("A rule refers to a missing or inaccessible Unit Type or category.")
     return result
 
 
 def _configuration(doc):
-    return {
+    result = {
         "revision": doc.revision or "0",
         "rules": json.loads(doc.form_rules or "[]"),
         "previous_available": bool(doc.previous_rules),
         "catalog": _catalog(),
         "market": market_rules(doc),
     }
+    policy, invalid = _listing_state(doc)
+    result["listing_policy"] = policy
+    result["listing_policy_invalid"] = invalid
+    return result
+
+
+def _listing_api():
+    return import_module("real_estate_crm_customs.listing_policy")
+
+
+def _listing_policy(doc):
+    return _listing_api().get_policy(doc)
+
+
+def _listing_state(doc):
+    api = _listing_api()
+    try:
+        return api.get_policy(doc, strict=True), False
+    except api.ListingPolicyError:
+        return api.get_policy(SimpleNamespace(listing_policy=None), strict=True), True
+
+
+def _schedule_listing_recheck():
+    from real_estate_crm_customs.website_listing import schedule_recheck
+
+    # The website service owns enqueue_after_commit; never enqueue a job here.
+    schedule_recheck()
 
 
 @frappe.whitelist()
@@ -218,21 +372,38 @@ def _locked_settings():
     return frappe.get_doc(SETTINGS, SETTINGS, for_update=True)
 
 
-def _publish(rules, expected_revision, restore=False, market=None):
+def _publish(rules, expected_revision, restore=False, market=None, listing_policy=None):
     _manager()
     doc = _locked_settings()
     if expected_revision != (doc.revision or "0"):
         _invalid("Another manager published changes. Reload the Control Panel before saving.")
     prior_market = market_rules(doc)
+    prior_listing, prior_listing_invalid = _listing_state(doc)
     if restore:
         if not doc.previous_rules:
             _invalid("There is no previous configuration to restore.")
         rules = doc.previous_rules
-        market = doc.previous_market_rules or {}
+        market = getattr(doc, "previous_market_rules", None) or {}
+        listing_policy = getattr(doc, "previous_listing_policy", None) or _listing_policy(
+            SimpleNamespace(listing_policy=None)
+        )
     checked = _normalize(rules, _catalog())
     updated_market = prior_market if market is None else normalize_market(market)
-    if checked == json.loads(doc.form_rules or "[]") and updated_market == prior_market:
+    updated_listing = prior_listing
+    if listing_policy is not None:
+        updated_listing = _listing_api().normalize_policy(listing_policy)
+    listing_changed = updated_listing != prior_listing or (
+        prior_listing_invalid and listing_policy is not None
+    )
+    if (
+        checked == json.loads(doc.form_rules or "[]")
+        and updated_market == prior_market
+        and not listing_changed
+    ):
         return _configuration(doc)
+    doc.previous_listing_policy = json.dumps(prior_listing, ensure_ascii=False)
+    if listing_policy is not None:
+        doc.listing_policy = json.dumps(updated_listing, ensure_ascii=False, separators=(",", ":"))
     doc.previous_market_rules = json.dumps(prior_market)
     doc.market_rules = json.dumps(updated_market)
     doc.previous_rules = doc.form_rules or "[]"
@@ -244,12 +415,14 @@ def _publish(rules, expected_revision, restore=False, market=None):
     finally:
         _publishing.reset(token)
     frappe.clear_document_cache(SETTINGS, SETTINGS)
+    if listing_changed or updated_market["handover_mode"] != prior_market["handover_mode"]:
+        _schedule_listing_recheck()
     return _configuration(doc)
 
 
 @frappe.whitelist(methods=["POST"])
-def save_configuration(rules, expected_revision, market=None):
-    return _publish(rules, expected_revision, market=market)
+def save_configuration(rules, expected_revision, market=None, listing_policy=None):
+    return _publish(rules, expected_revision, market=market, listing_policy=listing_policy)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -261,9 +434,15 @@ def guard_target(doc, method=None, *args, **kwargs):
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_uninstall:
         return
     scope = "Type" if doc.doctype == TYPE else "Category"
-    rules = json.loads(_locked_settings().form_rules or "[]")
+    settings = _locked_settings()
+    rules = json.loads(settings.form_rules or "[]")
     if any(row["scope"] == scope and row["target"] == doc.name for row in rules):
         _invalid("Remove the active Control Panel overrides before deleting or renaming this master.")
+    policy = _listing_policy(settings) if doc.doctype == TYPE else None
+    if policy and any(
+        row["trigger"] != "never" and doc.name in row["exclude_types"] for row in policy["documents"]
+    ):
+        _invalid("Remove the active listing document exclusions before deleting or renaming this Unit Type.")
 
 
 def _branch(index, context, source, category="", unit_type=""):
@@ -274,9 +453,9 @@ def _branch(index, context, source, category="", unit_type=""):
         for inventory in ("", source) if source else ("",):
             for workflow in ("Unit", "Owner") if context == "Owner" else (context,):
                 for row in index.get((scope, target, inventory, workflow), ()):
-                    field = result.setdefault(row["field_key"], ATTRS.copy())
+                    field = result.setdefault(row["field_key"], BASE_ATTRS.copy())
                     for key, default in ATTRS.items():
-                        if row[key] != default:
+                        if row.get(key, default) != default:
                             field[key] = row[key]
     return result
 
@@ -286,14 +465,16 @@ def _merge(branches):
         return branches[0]
     result = {}
     for key in set().union(*branches):
-        field = ATTRS.copy()
-        for attr in ATTRS:
-            values = {branch.get(key, ATTRS)[attr] for branch in branches}
+        field = BASE_ATTRS.copy()
+        for attr, default in ATTRS.items():
+            values = {branch.get(key, {}).get(attr, default) for branch in branches}
             if len(values) == 1:
-                field[attr] = values.pop()
+                value = values.pop()
+                if attr in BASE_ATTRS or value != default:
+                    field[attr] = value
             elif attr == "mode":
                 field[attr] = "Optional"
-        if field != ATTRS:
+        if field != BASE_ATTRS:
             result[key] = field
     return result
 
@@ -310,12 +491,21 @@ def _rows(doctype, names, fields, public):
         order_by="name asc",
     )
     if public and len(rows) != len(names):
-        frappe.throw(_("Select active, accessible Unit Types and categories."), frappe.PermissionError)
+        frappe.throw(
+            _("Select active, accessible Unit Types and categories."),
+            frappe.PermissionError,
+        )
     return rows
 
 
 def resolve(
-    context, unit_types=None, unit_categories=None, inventory_type="", *, public=False, preview_rules=None
+    context,
+    unit_types=None,
+    unit_categories=None,
+    inventory_type="",
+    *,
+    public=False,
+    preview_rules=None,
 ):
     """Trusted controllers resolve from actual links, not a browser-provided schema."""
     if context not in CONTEXTS:
@@ -345,13 +535,20 @@ def resolve(
     # A broad category includes its active, readable type exceptions. Do not
     # materialize child rows in the saved request or expose them in type_settings.
     children = defaultdict(list)
-    if broad and context == "Interest" and any(
-        scope == "Type" and workflow == context and source in ("", inventory_type)
-        for scope, _, source, workflow in index
+    if (
+        broad
+        and context == "Interest"
+        and any(
+            scope == "Type" and workflow == context and source in ("", inventory_type)
+            for scope, _, source, workflow in index
+        )
     ):
         for child in frappe.get_list(
             TYPE,
-            filters={"unit_category": ["in", [r["name"] for r in broad]], "is_active": 1},
+            filters={
+                "unit_category": ["in", [r["name"] for r in broad]],
+                "is_active": 1,
+            },
             fields=["name", "unit_category"],
             limit_page_length=0,
         ):
@@ -364,18 +561,34 @@ def resolve(
     if context != "Interest" and (not rows or not rows[0].get("can_exist_outside_compound")):
         for key in GEOGRAPHY.intersection(fields):
             fields[key]["mode"] = "Default"
-    return {"revision": settings.revision or "0", "fields": fields, "type_settings": rows, "market": market_rules(settings)}
+    return {
+        "revision": settings.revision or "0",
+        "fields": fields,
+        "type_settings": rows,
+        "market": market_rules(settings),
+    }
 
 
 @frappe.whitelist()
-def get_form_schema(context, unit_types=None, unit_categories=None, inventory_type="", preview_rules=None):
+def get_form_schema(
+    context,
+    unit_types=None,
+    unit_categories=None,
+    inventory_type="",
+    preview_rules=None,
+):
     if context not in CONTEXTS:
         _invalid("Invalid form context.")
     dt = {"Interest": "Lead Interest", "Owner": "CRM Lead", "Unit": UNIT}[context]
     if not frappe.session.user or frappe.session.user == "Guest" or not frappe.has_permission(dt, "read"):
         frappe.throw(_("Not permitted to view this form."), frappe.PermissionError)
     return resolve(
-        context, unit_types, unit_categories, inventory_type, public=True, preview_rules=preview_rules
+        context,
+        unit_types,
+        unit_categories,
+        inventory_type,
+        public=True,
+        preview_rules=preview_rules,
     )
 
 
@@ -458,7 +671,11 @@ def validate_unit_policy(doc):
             )
             if changed:
                 frappe.throw(
-                    _("{0} cannot be changed for this Unit Type.").format(label), frappe.PermissionError
+                    _("{0} cannot be changed for this Unit Type.").format(label),
+                    frappe.PermissionError,
                 )
         if mode == "Required" and _applicable(doc, settings, key) and not _present(key, value, doc):
-            frappe.throw(_("Complete the required field: {0}.").format(label), frappe.ValidationError)
+            frappe.throw(
+                _("Complete the required field: {0}.").format(label),
+                frappe.ValidationError,
+            )

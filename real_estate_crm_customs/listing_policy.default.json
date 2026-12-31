@@ -1,0 +1,39 @@
+{
+  "precedence": "rtm",
+  "rtm_statuses": ["Ready to Move"],
+  "pending_statuses": ["Off Plan", "Due this month", "Overdue", "Legacy Ready (Unconfirmed)"],
+  "documents": [
+    {
+      "key": "unit_layout",
+      "label": "Layout (Floor Plan)",
+      "trigger": "always",
+      "exclude_empty_land": true,
+      "exclude_types": [],
+      "severity": "required"
+    },
+    {
+      "key": "payment_sheet",
+      "label": "Payment Sheet",
+      "trigger": "outstanding",
+      "exclude_empty_land": false,
+      "exclude_types": [],
+      "severity": "required"
+    },
+    {
+      "key": "unit_photo",
+      "label": "Unit Pictures",
+      "trigger": "rtm",
+      "exclude_empty_land": false,
+      "exclude_types": [],
+      "severity": "required"
+    },
+    {
+      "key": "building_design",
+      "label": "Building Design",
+      "trigger": "pending",
+      "exclude_empty_land": false,
+      "exclude_types": [],
+      "severity": "required"
+    }
+  ]
+}
