@@ -3,10 +3,10 @@
 > **Enhanced pre-release:** See the [paired-branch guide and acceptance checklist](ENHANCED_PRE_RELEASE.md) for current workflows and upgrade precautions. Earlier release notes are historical.
 
 **Audience:** developers, implementers, administrators, and anyone who needs to understand how the system works.
-**Snapshot:** December implementation, reviewed 29 December 2026. Custom app `main` and CRM portal `develop` must be released together, backend migrate first. Actual checks, branch SHAs and deployments are in [release validation](RELEASE_VALIDATION.md).
+**Snapshot:** Current paired working-tree documentation, 31 December 2026. The `enhanced-pre-release` branches extend the earlier backend `main` / portal `develop` baseline. Release/deployment needs separate authorization; release the paired backend before portal assets. Actual checks, branch SHAs and deployments are in [release validation](RELEASE_VALIDATION.md).
 **Companion files:** [`AGENTS.md`](../AGENTS.md) is the condensed rulebook for AI coding agents. The editable diagrams in [`diagrams/`](diagrams/) are the sources for every diagram in this guide.
 
-The [December contract](proposals/2026-12-buyer-unit-intake/README.md), [editable flow](proposals/2026-12-buyer-unit-intake/unit_matching.mmd), [data model](proposals/2026-12-buyer-unit-intake/requirement_model.mmd) and [acceptance checklist](proposals/2026-12-buyer-unit-intake/acceptance.md) describe linked choices, intake and readiness. [Smart Match](SMART_MATCH.md) maintains forward/reverse matching details. Commercial readiness is independent of optional private packet completeness. No public website, feed or publishing action is included.
+The [December contract](proposals/2026-12-buyer-unit-intake/README.md), [editable flow](proposals/2026-12-buyer-unit-intake/unit_matching.mmd), [data model](proposals/2026-12-buyer-unit-intake/requirement_model.mmd) and [acceptance checklist](proposals/2026-12-buyer-unit-intake/acceptance.md) describe linked choices, intake and readiness. [Smart Match](SMART_MATCH.md) maintains matching details. [Progressive forms and listing](PROGRESSIVE_FORMS_AND_LISTING.md) and the [editable request/website flow](diagrams/request_and_website.mmd) describe the current extension. Internal commercial readiness, private packet completeness and website opt-in are separate. No public website connector, feed or attachment-export endpoint is included.
 
 ---
 
@@ -14,9 +14,13 @@ The [December contract](proposals/2026-12-buyer-unit-intake/README.md), [editabl
 
 Use the [manager guide](CRM_CONTROL_PANEL.md) and [editable policy flow](diagrams/popup_policy.mmd) for examples and permissions. The default form descriptions below apply when no override is active. The Vue editor obtains its field catalog from `form_policy.get_configuration`. A permission-checked runtime lookup combines type metadata and field overrides, with cached site settings and bulk reads for selected masters. Permissions and selected master rows are never cached as an unrestricted global response.
 
-The manager API locks the settings record, checks `expected_revision`, validates the complete rule list, stores a previous snapshot and invalidates the document cache. The standard app sync installs the non-importable **Real Estate CRM Settings** Single on upgrades and new sites. No manual start-up SQL or resaving each type is required. `install.py` preserves custom master layouts and list preferences when upgrading recognized shipped defaults. Native Desk reorders within the actual section and available columns; it cannot create missing columns or cross native tabs. Review a customized layout before making a removed input mandatory.
+The manager API locks the settings record, checks `expected_revision`, validates rules and references, stores previous snapshots and invalidates the document cache. Form, market and listing-document policy share one revision and restore operation. Omitted optional policies are preserved. The standard app sync installs the non-importable **Real Estate CRM Settings** Single on upgrades and new sites. No manual start-up SQL or resaving each type is required. `install.py` preserves custom master layouts and list preferences when upgrading recognized shipped defaults. Native Desk reorders within the actual section and available columns; it cannot create missing columns or cross native tabs. Review a customized layout before making a removed input mandatory.
 
-Unit/Owner validation runs on the actual Unit, including Data Import. Only the server's guided intake context gets the Owner overlay. Existing evidence, counter and workflow operations do not reopen intake. `interest_form_policy.py` validates normalized property requirements. New hidden values are refused; untouched historical facts stay stored. This does not change scoring, document publication gates, legal requirements, or the financial engine.
+Unit/Owner validation runs on the actual Unit, including Data Import. Only the server's guided intake context gets the Owner overlay. Existing evidence, counter and workflow operations do not reopen intake. `interest_form_policy.py` validates normalized property requirements. New hidden values are refused; untouched historical facts stay stored. Form/presentation policy does not change scoring, legal requirements or the financial engine. The separate listing policy configures website-document requirements without weakening privacy or commercial/Owner approval.
+
+Supported choice fields accept `widget` (`cards`, `pills`, `segmented`, `search`), `grid_columns` (1–4; 0 inherits) and `badge` (`show`, `hide`; blank inherits). The safe catalog restricts each attribute. Destination remains a card grid with in-grid search. Buyer classification/transaction fields and Unit/Owner listing-purpose/pricing-method fields permit presentation changes only; their identity, labels, order and workflow locks remain fixed. Global → Category → Type, general → exact inventory and Unit → Owner inheritance also applies to presentation. Shared Buyer alternatives retain an attribute only when all branches agree.
+
+The Vue `PropertyChoice` control and `PropertyField` renderer apply this policy to real runtime forms. Shared per-layout choice loading uses active, permission-readable masters and preserves Link restrictions. Saved unavailable values remain visible and disabled; stale responses never erase newer choices. Integer shortcuts preserve zero and allow larger nonnegative whole numbers. Unit/Owner intake uses Classification → Location → Property details → Pricing & documents without intermediate writes. Current layout, type schema and Compound/Owner dependencies must resolve before save; failures expose retry controls and retain the draft. Live financial totals are estimates; Python owns saved calculations. Native Desk remains metadata-driven.
 
 ## Contents
 
@@ -165,6 +169,7 @@ erDiagram
     LEAD_ACTION_EXECUTION }o--o| REAL_ESTATE_UNIT : "Owner Unit scope"
     REAL_ESTATE_UNIT ||--o{ UNIT_SCHEDULED_SHOWING : "showing projection"
     REAL_ESTATE_UNIT ||--o{ REAL_ESTATE_UNIT_DOCUMENT : "private legal evidence"
+    REAL_ESTATE_UNIT ||--o{ REAL_ESTATE_WEBSITE_DOCUMENT : "private custom document keys"
     REAL_ESTATE_UNIT ||--o{ FILE : "distinct private legal or packet fields"
     REAL_ESTATE_UNIT }o--o| REAL_ESTATE_PROJECT : "optional for standalone types"
     REAL_ESTATE_UNIT }o--|| REAL_ESTATE_DESTINATION : "one actual location"
@@ -198,7 +203,7 @@ erDiagram
         Data unit_identity_key "unique scoped Unit Number hash"
         Check fast_selling "Unit only"
         Select inventory_type "Resale or Primary or International"
-        Select listing_purpose "stored; hidden from agent controls"
+        Select listing_purpose "Sale/Rent choices; workflow guards retained"
         Select status "Available or Reserved or Sold or Rented"
         Select listing_status "separate Owner approval lifecycle"
         Check room_counts_confirmed
@@ -207,10 +212,16 @@ erDiagram
         Currency total_selling_price "server calculated"
         Select installments_status "packet declaration only"
         Check is_empty_land "explicit declaration"
-        Attach unit_layout "unless confirmed empty land"
-        Attach payment_sheet "private optional packet"
-        Attach unit_photo "private after handover"
-        Attach building_design "private before delivery"
+        Attach unit_layout "private; default except confirmed empty land"
+        Attach payment_sheet "private; default when outstanding"
+        Attach unit_photo "private; default after handover"
+        Attach building_design "private; default pending handover"
+        Check list_on_website "default off; live eligibility required"
+        SmallText website_unlisted_reason "server pause reason"
+    }
+    REAL_ESTATE_WEBSITE_DOCUMENT {
+        Data document_key "stable custom policy key"
+        Attach file "private; bound to parent Unit and key"
     }
     REAL_ESTATE_UNIT_TYPE {
         Check can_exist_outside_compound
@@ -244,6 +255,7 @@ erDiagram
 | Lead Interest Transition / Lead Status Transition | Audit | **No** | — | Append-only history of every state change. |
 | Unit Scheduled Showing | Child of Unit | — | — | Showings planned for the Unit. |
 | Real Estate Unit Document | Child of Unit | — | — | Owner ownership/ID/legal evidence; files must be private. |
+| Real Estate Website Document | Child of Unit | No | — | Stable custom document key/private File rows; File binds to parent Unit and `website_documents.<document_key>`. No cross-Unit/key rebinding. |
 | Real Estate Compound Amenity / Compound Unit Type | Child of Compound | — | — | Amenities and available Unit Types. |
 | Real Estate Compound Phase | Child of Compound | — | — | **Legacy**, read-only. Phases are now Compound records. |
 | Property Developer Founder | Child of Developer | — | — | Optional. Fully empty rows are dropped on save. |
@@ -398,7 +410,7 @@ stateDiagram-v2
     [*] --> Matched: inventory Unit selected
 
     Requested --> Matched
-    Requested --> Fulfilled: Match Requested Unit\n(replacement rows start Matched)
+    Requested --> Fulfilled: Match Requested Unit + Finish this request\n(replacement rows start Matched)
     Requested --> Superseded
     Requested --> Cancelled
 
@@ -464,7 +476,7 @@ Important behaviours:
 
 - **Rejecting an offer does not lose the Lead.** The row becomes Rejected and the Lead status falls back to the next active stage.
 - **Change Requirements** after an offer marks the old row **Superseded** and creates new Interests from the new requirement, linked through `replaced_interest` and `replacement_interest`.
-- **Match Requested Unit** turns a Requested row into **Fulfilled**, and the chosen Units start as new **Matched** rows.
+- **Match Requested Unit** creates/reuses **Matched** inventory rows. The source becomes **Fulfilled** only when the agent chooses **Finish this request** (`fulfill_request: 1`); **Keep searching** leaves it Requested.
 - **Deleting** an Interest requires a request (a ToDo for managers) and a manager decision. The row stays untouched until it is approved.
 - Every change writes a `Lead Interest Transition` record. The Lead page graph compares the actual transitions with an ideal stage timeline.
 
@@ -533,7 +545,7 @@ flowchart TD
     B[Buyer Owner Meeting / Showing] -.projects Event and Unit row.-> L
     BUY[Buyer Interest: Negotiating / Closing / Signed] -.refreshes Owner rollup only.-> LI
     LI --> CR["Internal commercial readiness: structure, price, evidence and availability"]
-    CR -.-> PK["Optional private packet is separate; no public publication"]
+    CR -.-> PK["Private listing documents are separate; website opt-in adds checks, no public feed"]
 ```
 
 ### 8.1 Owner Lead actions and rollup
@@ -559,6 +571,8 @@ A Unit cannot become **Listed** until the guided Documents action verifies all a
 
 The Owner may choose **Owner Price** or **Agent Pricing**; either path permits an optional initial figure. Missing Owner Price routes to Pricing Requested with Price Decision — Collect Owner Price (Owner Set Price / Re-price / Declined). Applicable figures are required before Documents Pending. An indicative figure does not bypass the Agent Pricing proposal/Owner-decision cycle. Agent Pricing records comparable/recommendation basis and a proposed sale/rent price; the Owner accepts, sets a price, asks for re-pricing, or declines. The financial formula remains the canonical Unit formula; agent proposal fields are not the live Unit price until the Owner decides.
 
+Repeated ordinary Unit saves must preserve unchanged Owner evidence without authorizing evidence edits. Frappe v16 stamps child `modified`/`modified_by` even when proof content is untouched. `_owner_evidence_snapshot` compares persisted valid child values, retaining names/order/parent/proof/custom columns and ignoring only those two timestamps. The mutation guard also normalizes a persisted zero versus `None` on four blank commission/proposal projections after insert; nonzero changes remain protected. Actual proof, agreement or approval changes still require the Owner workflow. Website checks separately require live private legal-file bytes; provider failure never counts as approval.
+
 ### 8.3 Buyer visibility, counters and views
 
 - The stricter `inventory_readiness.py` commercial gate is used by Smart Match, manual selection and final binding; `LeadInterest.validate` is a backstop. It checks saved/Available structure, active type and geography, positive area, applicable confirmed counts and usable transaction price. Owned Units also need live lifecycle, private Unit-bound proof/ID/agreement and valid dates. Primary and historical inventory pass the same gate. The legacy blank Owner lifecycle helper does not provide clearance.
@@ -568,18 +582,32 @@ The Owner may choose **Owner Price** or **Agent Pricing**; either path permits a
 
 ### 8.4 Commercial readiness and private packet
 
-`inventory_readiness.get_inventory_readiness(unit, deal_type)` returns `ready`/`missing` for internal commercial use and separate `packet_ready`/`packet_missing` for an optional private dossier. Buy needs a positive supplied Total Selling Price; Rent needs compatible Resale purpose and positive rent. With no deal parameter it checks all sides of stored purpose. Owner approval alone is not structural readiness, and Save is neither approval nor readiness.
+`inventory_readiness.get_inventory_readiness(unit, deal_type)` returns `ready`/`missing` for internal commercial use, `side_readiness` when no transaction is supplied, and separate `packet_ready`/`packet_missing` for a private dossier. Buy needs a positive supplied Total Selling Price; Rent needs compatible Resale purpose and positive rent. General readiness checks all sides of stored purpose; transaction-specific checks use that side. With independent pricing enabled, a dual listing can pass Buy or Rent matching on one approved/priced side even if general readiness fails. Website opt-in checks both advertised sides. Owner approval alone is not structural readiness, and Save is neither approval nor readiness.
 
-| Condition at the time of the check | Required private evidence |
+The published listing policy supplies document rules to packet checks, preview, website validation and list badges through `document_checklist`. These are the portable defaults, not hard-coded requirements that override manager settings:
+
+| Condition at the time of the check | Default required private evidence |
 |---|---|
 | Every Unit except confirmed empty land | Unit-specific Layout (`unit_layout`), not a Compound plan |
-| Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) and a consistent Outstanding declaration |
+| Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) |
 | Ready to Move under the handover policy | Unit Pictures (`unit_photo`) |
 | Awaiting handover | Building Design (`building_design`, PDF or supported image) |
 
-These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. Once handover is confirmed the media requirement changes to Unit Pictures. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
+By default, empty land waives only Layout among the documents. A pending parcel with a balance still needs Building Design and Payment Sheet. Confirmed mode uses actual manager-confirmed handover, not the forecast passing into the current month. Calendar mode is a manager opt-in. A missing/invalid delivery date blocks commercial readiness. Packet quality separately requires None/Outstanding and an Outstanding declaration for positive Remaining; Unknown alone does not require a sheet or prove settlement. These declaration gaps do not become website-document requirements. Missing marketing files never block otherwise eligible internal matching.
 
-Files remain private, distinct and correctly Unit/field-bound with valid content; no legal-file alias, public/remote URL, cross-Unit file or generic Compound plan qualifies. Authorized current-user staged uploads are claimed under lock. Live date/File checks return reason codes, not private URLs or Owner details. No public website, feed, publication state or publish action exists.
+New or changed files must be private, distinct, valid-content evidence for the exact Unit/field. No legal-file alias, public/remote URL, cross-Unit/key file or generic Compound plan qualifies. Current-user staged uploads are claimed under locks in the authorized Unit transaction. Unchanged saved unavailable references may survive workflow saves, but missing/corrupt content never counts as readiness. Private Owner proof/ID/agreement approval remains separate. The current UI shows commercial status and the shared Listing Documents section, rather than a second raw packet form.
+
+### 8.4.1 Website rules, opt-in and repeat checks
+
+`listing_policy.default.json` defines four stable built-in keys. Managers can edit their labels, triggers, severity and exclusions, and add safe custom keys (at most 50 document rules). `always`, `outstanding`, `rtm`, `pending` and `never` are the only triggers; `required` blocks eligibility and `warning` does not. Exclusions use confirmed empty land and exact readable Unit Type names. Keep built-ins and disable with `never`. Custom keys cannot masquerade as legal documents, structural fields or executable code.
+
+Derived delivery statuses map to `rtm_statuses` and `pending_statuses`. Default rtm is Ready to Move; pending is Off Plan, Due this month, Overdue and Legacy Ready (Unconfirmed). If a status is in both groups, `precedence: rtm` suppresses pending, `pending` suppresses rtm, and `both` retains both. Always/outstanding requirements still accumulate. Default precedence is rtm. Use the active handover mode and site date, never Availability, a contract date or a stale stored label.
+
+The shared `ListingDocuments.vue` appears in new Unit, Owner Add Property and saved Unit edits. Uploading stages a private File without early Unit writes; final save claims it. `list_on_website` defaults to 0. Internal drafts can save with the switch off and missing website documents, subject to ordinary validation of supplied evidence. A new opt-in must pass current commercial checks, all required documents and applicable Owner approval. For Owner Units, website readiness also requires available bytes for verified proof/ID and agreement, plus both approved sides of a dual listing. An unnamed preview reports `commercial_review_on_save`; it is not approval.
+
+`validate_website_listing` runs after pricing and Owner-approval invalidation on Desk, portal, import and API saves. Invalid new opt-in raises a helpful error. An existing opt-in that becomes invalid is turned off with `website_unlisted_reason`, so a sale, withdrawal or genuine pricing correction is not blocked. `recheck_listed` runs daily and after committed File changes, listing-policy changes or handover-mode changes. It locks current opted-in rows in name order, checks pages of 100 with request-local master/child/File prefetch and enqueues continuations after commit. Repair writes only the pause flag/reason; it never reprices historical records or re-enables opt-in.
+
+Built-ins bind to their exact parent Unit field. Custom rows in `Real Estate Website Document` bind File metadata to the parent Unit with `attached_to_field = website_documents.<document_key>`, never the child row. Reject duplicate URLs/File identities, moved child identifiers and another actor's staged uploads. Removed custom rules can retain unchanged saved bindings, but cannot introduce new/unconfigured evidence. File-provider outages fail readiness closed. Read APIs return labels and blocker codes, not evidence URLs, legal files, prices or Owner contact data. No public catalogue, feed, connector or download/export endpoint is implemented; a future connector must recheck live eligibility and opt-in rather than trust the indexed flag.
 
 ### 8.5 Quarterly verification and recovery
 
@@ -633,8 +661,8 @@ flowchart TD
     FW --> SELECT["Select Units through the existing guided action"]
     REVIEW --> SELECT
     SELECT --> BIND["Final atomic binding rechecks locks, access, request, choices and live readiness"]
-    BIND --> OUT["Create Matched Interests; fulfill Requested row only in guided request matching"]
-    PK["Private packet completeness is separate; no public website work"] -.-> H
+    BIND --> OUT["Create Matched Interests; fulfill source only with explicit Finish this request"]
+    PK["Private packet and website opt-in are separate; neither affects ranking"] -.-> H
 ```
 
 Smart Match ranks commercially ready inventory within explicit allowed alternatives, rather than relaxing those choices. Finishing and delivery may produce score gaps unless strict search is requested. Type/place rows are OR within each list and AND across lists. Minimum beds, Required Nanny, deal/origin and International Country are hard constraints; a Compound includes Phases but a Phase excludes siblings. Each dimension scores once. Both scope is domestic; Rent is Resale only. Unknown financing and mismatched currencies earn no affordability credit. The [Smart Match guide](SMART_MATCH.md) maintains weights, bands, APIs and examples.
@@ -642,6 +670,8 @@ Smart Match ranks commercially ready inventory within explicit allowed alternati
 Forward preview, manual selection and reverse suggestions share `preference_policy.py` and commercial readiness. Reverse matching evaluates open active Requested property Interests for Interested Buyers after Unit changes commit. Numeric Good-or-better scores (65) with actual reasons produce one persistent pair per request/Unit. Bounded keyset jobs and durable cursors avoid picker caps. Five-minute repair covers lost jobs, direct writes, File/date changes and stale pairs. Install/migrate initializes indexes/boundary without historical match backfill; untouched old inventory is silently baselined.
 
 Suggestions have both-side and related Owner permission checks and live re-evaluation on read. They do not change Interests, status, Buyer counters, Events, reservations or offers. Portal review opens the existing scoped Match Requested Unit action. Final atomic submit rechecks under lock before fulfilling the request and creating Matched replacements. Manual search/unmet-request routes remain available.
+
+Source fulfillment is optional: Keep searching creates/reuses matched inventory rows while leaving the request open. Finish this request records Fulfilled and replacement links. Neither choice sends an offer or reserves inventory.
 
 ## 11. Compounds, Phases and the master data
 
@@ -683,11 +713,17 @@ Multi-country numbers require a country code, and the call and WhatsApp buttons 
 
 Workflow writes on one Lead are serialised with a database row lock (`SELECT ... FOR UPDATE`), so two agents cannot corrupt the same Lead's state at the same moment.
 
+### Frappe v16 Sales User `DocType None`
+
+An action-context read passed a row from `get_all('*')` directly to `frappe.has_permission(..., doc=row)`. That dictionary lacks Document doctype/meta and linked-child metadata. Frappe v16's non-Administrator User Permission branch needs those attributes; Administrator short-circuits it, so Administrator-only verification missed the failure. This is a backend permission-object bug, separate from a malformed create payload with `doctype: null`.
+
+`api._visible_interests` hydrates each trusted database snapshot using `frappe.get_doc(dict(row, doctype="Lead Interest"))` before checking read permission. It then bulk-loads readable linked Units and Owners and shares that visible set across action facts, allowed actions, eligible rows and workboard projections. No browser metadata, `ignore_permissions` or permission broadening is involved. Prevention requires a Sales User with real linked User Permissions, inaccessible Interest/Unit/Owner cases and consistent row visibility across all projections. Pure test doubles do not replace that v16 role check.
+
 ## 15. Backend code tour
 
 | File | Responsibility |
 |---|---|
-| `hooks.py` | Install/migrate setup, matching boundary/index initialization, five-minute suggestion repair, hourly Lead age, daily delivery/Owner verification, Lead/Unit/Interest/File events and suggestion permissions. |
+| `hooks.py` | Install/migrate setup, matching boundary/index initialization, five-minute suggestion repair, hourly Lead age, daily delivery/Owner/website rechecks, Lead/Unit/Interest/File events and suggestion permissions. |
 | `api.py` | The whitelisted API: action definitions, plan/start/complete/cancel, atomic bundle, Smart Match, unit selection, Owner unit creation, offers, deletion approval, smart events, progress graph data, guards. |
 | `interest_workflow.py` | `ALLOWED_TRANSITIONS`, transition service with audit, locks, closing services, Lead status rollup, legacy-mirror promotion and backfill. |
 | `requirement_policy.py` | Pure rules: currency amounts with presence flags, delivery date, search scope, deal type, listing purposes per deal, requirement snapshot. |
@@ -697,6 +733,8 @@ Workflow writes on one Lead are serialised with a database row lock (`SELECT ...
 | `unit_financials.py` | Rounded Net/Gross Over, actual selling price and maintenance calculations; preserves unknown price. |
 | `preference_policy.py` | Linked alternative normalization/relations, hard candidate constraints and shared score profile. |
 | `inventory_readiness.py`, `owner_evidence.py` | Commercial versus private-packet checks and safe private File association. |
+| `form_policy.py`, `listing_policy.py`, `listing_policy.default.json` | Safe runtime presentation catalog, shared revision publication/restore and portable website-document trigger policy. |
+| `website_listing.py`, `listing_evidence.py`, `readiness_batch.py` | Authenticated listing readiness, save-time opt-in validation, bounded pause repair and exact private Unit/key evidence binding with request-local prefetch. |
 | `reverse_matching.py` | After-commit suggestions, durable keyset repair, live permission checks and candidate APIs. |
 | `unit_taxonomy.py`, `master_data.py` | Default categories and types, idempotent seeding. |
 | `migration_policy.py` | Pure decisions used by patches. |
@@ -720,7 +758,11 @@ All paths are under `crm-Real-State/frontend/src`.
 | `utils/realEstate.js` | `REAL_ESTATE_ENTITIES` (routes, columns, summary fields), dependent filter rules, Data Import map. |
 | `utils/interestWorkflow.js`, `utils/buyerCriteria.js` | Requirement snapshot/payload builders, linked alternatives, choice summaries and suggestion action. |
 | `components/BuyerRequirementCriteria.vue`, `Modals/BuyerRequirementEditDialog.vue`, `BuyerUnitSuggestions.vue` | Shared criteria discovery/edit/picker and scoped suggestion review. |
-| `utils/unitIntake.js` | Owner allowlist/context locks, layout transforms, project sync and readiness labels. |
+| `utils/unitIntake.js`, `components/UnitIntakeLayout.vue`, `utils/unitFinancialPreview.js` | Shared progressive Unit/Owner stages, allowlist/context locks, layout transforms, current Compound/Owner dependencies and estimate-only price preview. |
+| `components/Controls/PropertyChoice.vue`, `components/PropertyField/`, `components/FieldLayout/` | Runtime choice widgets, permission-aware per-layout master loading, metadata/read-only locks and arbitrary nonnegative integer counts. |
+| `components/ListingDocuments.vue`, `ListingDocumentUpload.vue`, `utils/websiteListing.js` | Shared private staged uploads, reactive/stale-safe listing preview, opt-in feedback and batched list readiness badges. |
+| `components/Settings/PresentationPolicyEditor.vue`, `ListingPolicyEditor.vue` | Catalog-approved presentation and listing-document controls inside the existing manager publication flow. |
+| `utils/popupSubmission.js`, `components/Modals/GlobalModals.vue` | Fresh parent drafts, forced target doctype, one-flight save/close guards, unconfirmed-insert handling and isolated post-save callbacks. |
 | `utils/leadRole.js` | Buyer and Owner routes, legacy Seller compatibility. |
 | `components/Controls/PhoneInput.vue` | Country code and number control in Desk format. |
 | `components/frappe-ui/Autocomplete.vue` | Link dropdown. Its buttons are `type="button"` so they never submit the action form. |
@@ -737,7 +779,7 @@ Unless a module prefix is shown, methods are in `real_estate_crm_customs.api` an
 | Method | Purpose |
 |---|---|
 | `get_lead_action_context(lead)` | Current action, allowed actions and policy for the Lead page. |
-| `submit_lead_action_bundle(lead, bundle, client_request_id)` | One complete action form in one transaction. `bundle` has `action` (or `action_name`), `result`, optional `interest`, and `client_request_id`. |
+| `submit_lead_action_bundle(lead, bundle, client_request_id)` | One complete action form in one transaction. `bundle` has `action` (or `action_name`), `result`, optional `interest`, and `client_request_id`. Replay returns the saved same-Lead successor; `interest.fulfill_request` explicitly finishes a matched request. |
 | `plan_lead_action(...)`, `start_lead_action(...)`, `complete_lead_action(...)`, `cancel_lead_action(...)` | Lower-level steps that the bundle uses. |
 | `requalify_lead(lead, qualification, reason)` | Manager-only qualification change. |
 | `record_whatsapp_subject(lead, subject)` | Records the subject and returns the WhatsApp link. |
@@ -753,6 +795,7 @@ Unless a module prefix is shown, methods are in `real_estate_crm_customs.api` an
 | `get_available_units_for_selection(...)` | Filtered inventory list. |
 | `get_property_match_filter_options(interest_category, inventory_search_scope, deal_type)` | Filter options (categories, types, finishing) that exist in inventory. |
 | `get_requirement_compounds(destination, developer)` | Compounds consistent with the selected Destination and Developer. |
+| `get_requirement_choice_options(destinations=None, developers=None, unit_categories=None)` | Active readable categories, destinations, types and branch-local developers/projects for runtime card choices; not counts from hidden inventory. |
 | `reverse_matching.get_suggestions(lead, interest=None)`, `count_suggestions(...)`, `dismiss_suggestion(suggestion)` | Live authorized candidate review; no Interest/offer write. |
 | `inventory_readiness.get_inventory_readiness(unit, deal_type=None)` | Commercial readiness and separate private packet reason codes; no private file URLs. |
 | `update_interest_record(lead, row_name, interest_data)` | Edits a Requested Interest's requirement. |
@@ -769,7 +812,8 @@ Unless a module prefix is shown, methods are in `real_estate_crm_customs.api` an
 | `release_rented_unit(unit, note)` | Manager-only Return to Market; requires new Owner confirmation before matching. |
 | `owner_workflow.get_owner_workflow_context(lead)` | Owner Lead actions, call facts, owned Unit cards and allowed next actions. |
 | `owner_workflow.create_owner_unit(lead, unit_data, pricing_method)` | Full sectioned Owner intake with audit row and successor action. |
-| `owner_workflow.submit_owner_action(...)`, `reschedule_owner_action(...)` | Atomic Owner action result and exactly one successor/Event. |
+| `owner_workflow.submit_owner_action(...)` | Atomic Owner result with request-key replay and optimistic action version; meetings require Completed or Cancelled. Cancelled creates no successor. |
+| `owner_workflow.reschedule_owner_action(lead, action_name, scheduled_start, reason=None, client_request_id=None, expected_modified=None)` | Current open action and future time required; same successful key returns the saved replacement and Event without duplication. |
 | `owner_workflow.get_unit_insights(unit)`, `log_unit_view(unit)` | Live View Log, active Buyer and all linked-Buyer counters. |
 | `owner_workflow.reactivate_owner_unit(unit, reason)` | Manager-only recovery of a Withdrawn Owner listing. |
 | `get_lead_linked_units(lead)` | Units for the Properties tab. |
@@ -778,6 +822,24 @@ Unless a module prefix is shown, methods are in `real_estate_crm_customs.api` an
 | `get_real_estate_doctype_permissions(doctype)` | Permissions for the portal master pages. |
 
 **Retired** (they only raise "Use the current scoped workflow action form"): `schedule_next_action`, `log_meeting_result`, `send_offer_to_lead`, `mark_lead_negotiating`, `mark_unit_interest_lost`.
+
+**Configuration and private website eligibility:**
+
+| Method | Purpose and boundaries |
+|---|---|
+| `form_policy.get_configuration()`, `get_form_schema(...)` | Manager catalog/configuration versus authorized runtime schema; schema includes market and safe presentation fields. Only managers can resolve `preview_rules`. |
+| `form_policy.save_configuration(rules, expected_revision, market=None, listing_policy=None)`, `restore_configuration(expected_revision)` | POST, manager-only, revision-locked publication/restore for all three policies. Omitted optional policies preserve current values. |
+| `website_listing.get_listing_policy()` | Authorized Unit read/create access; policy, revision, site date, handover mode and delivery labels. |
+| `website_listing.preview_listing(values)` | Allowlisted overlay; saved names require Unit/Owner read access. Returns documents, missing labels, warnings, blocker codes, ready, listed and revision. No writes or upload claims. |
+| `website_listing.list_readiness(names)` | At most 100 names, Unit/Owner permission-aware omission; per-name missing/warnings/blockers/ready/listed. No private URLs or inventory export. |
+
+### Replay and shared popup submission
+
+Buyer bundle retries keep the same request key and return the saved successor linked to the same Lead. They never rebuild a follow-up from a retried draft. International requests preserve subtype/Country; the legacy `Lead Interested Unit.inventory_search_scope` Select accepts International for safe dual-write while remaining non-authoritative. Non-property International subtypes do not search inventory. A legacy Brokerage Request needs its main budget supplied through unlocked edit before domestic inventory promotion. Matching rechecks the saved criteria and finishes the request only with explicit `fulfill_request`.
+
+Owner meeting results reject missing/arbitrary values and Rescheduled; reschedule uses its dedicated future-time API. Cancelled closes the action/Event as cancelled with no successor. Owner reschedule checks current Lead/Unit action, action version and scope under locks. A successful same-key retry returns the existing replacement before stale-version/time checks; a different key cannot replay a terminal action.
+
+`CreateDocumentModal`, `DoctypeModal` create mode and `LeadModal` reseed fresh parent drafts on open. After hooks, `newDocumentPayload` strips parent name/ownership/timestamps/`docstatus`/parentage and local flags, then forces the explicit validated doctype. Business fields such as Lead status, child metadata and prompt `__newname` survive. Update mode is determined by `docname`, not a cached draft name. Close/Escape/outside-click and repeated save are blocked during submission; global modal lifetime/callback state survives a pending insert. Errors retain the draft. A successful save followed by callback/navigation failure stays saved, not retryable. Plain `frappe.client.insert` is not idempotent: lost reply, timeout or ambiguous server failure marks it unconfirmed and blocks blind resubmit until the record is checked. Call-log Lead creation separately locks the call and reuses its readable linked Lead, preventing duplicate Leads across retries/tabs.
 
 ## 18. Installation, migration and patches
 
@@ -871,6 +933,8 @@ PYTHONPATH=tests python3 -m unittest discover -s tests -p 'test_*.py'
 | `test_owner_listing_workflow.py` | Owner Unit pricing/listing eligibility, private legal evidence, scheduler registration and Buyer visibility gate |
 | `test_unit_intake_readiness.py`, `test_december_layouts.py`, `test_land_intake.py` | Optional-price intake, owner/source guards, standalone identity, commercial versus private-packet policy and installed layouts |
 | `test_buyer_preference_choices.py`, `test_reverse_matching.py` | Linked alternatives/clears, shared candidate scoring, safe migration, durable reverse jobs and suggestion access/lifecycle |
+| `test_control_panel_extension.py`, `test_listing_policy.py`, `test_listing_evidence.py`, `test_website_legal_evidence.py` | Presentation catalog, shared revision/restore, trigger precedence, exact private evidence binding, Owner byte availability and website pause/recheck behavior |
+| `test_buyer_action_recovery.py`, `test_owner_popup_submission.py` | Saved successor replay, explicit Owner meeting results, cancellation and one-replacement reschedule guards |
 
 Also validate every JSON file with `orjson`, the strict parser Frappe uses (see `AGENTS.md`).
 
@@ -885,6 +949,8 @@ yarn build
 ```
 
 Actual December commands, counts, failures and completed checks are recorded in [release validation](RELEASE_VALIDATION.md). The commands above describe how to verify, not successful execution. Pure tests do not replace live v16 migration, File/role, worker and scheduler acceptance.
+
+For the current extension, include frontend `propertyChoice`, `propertyField`, `propertyFieldLayoutVue`, `unitIntakeDependencies`, `unitFinancialPreview`, `listingDocumentsVue`, `websiteListing`, `controlPanelExtension` and `ownerPopupSubmission` suites. The shared-popup acceptance file/config covers fresh drafts, script hooks, child metadata, double-submit, pending close/unmount, callback failures and ambiguous insert replies. These are test targets, not results from this documentation update. Repeat real v16 Sales User/User Permission checks, File-provider loss, policy overlap/restore, new/internal/Owner/saved Unit paths and already-opted-in sale/withdrawal saves on an authorized disposable site.
 
 ## 21. Deployment
 
@@ -903,6 +969,10 @@ A fresh site and an upgraded site follow the same code path. Never fix productio
 | "Please select a country code for field ..." | A Phone field value has no `+CC` | Use the country selector. The value must look like `+20-1070009839`. |
 | "... will get truncated, max characters allowed is 11" | An old `length` Property Setter on a phone field | Migrate the latest app; the install code removes it and restores the column. |
 | "You are not permitted to access this resource. Login to access" | The method is not whitelisted, **or** the request ran as Guest (expired session or missing cookie) | Log out and in again first. Check the session user in the request. |
+| Sales User action context raises `DocType None`; Administrator succeeds | Raw `get_all` rows were passed to v16 permission checks without Document metadata | Use `_visible_interests` hydration from trusted database snapshots; test linked User Permissions and inaccessible Unit/Owner scopes, never bypass permissions. |
+| Create popup posts a missing/null doctype or an old parent name | Cached draft/defaults or before-create hooks overwrote parent identity | Fresh draft on open; sanitize parent only and force the explicit target after hooks. Keep child metadata and `__newname`. |
+| Lost insert reply or a post-save callback failure tempts another create | Plain insert is non-idempotent; saved and follow-up state were conflated | Check for the saved record first. An unconfirmed insert blocks blind retry; successful save stays saved even if navigation/callback fails. |
+| Website badge/opt-in is paused after a sale, File loss or policy edit | Live commercial/evidence requirements no longer pass | Read current blockers and `website_unlisted_reason`; repair evidence/workflow and opt in explicitly. Never make files public or re-enable via SQL. |
 | A list shows nothing for one user only | That user's saved view still filters on an old field | Migrate (saved views are repaired automatically) or reset that user's view. |
 | Buyers and Owners lists show the same people | Old role values or a cached view filter | Migrate, then hard refresh. Roles come only from `party_type`. |
 | Fresh v16 install fails on Email Template reference_doctype | v16 already owns this core field | Portal crm/install.py adds only missing Email Template fields; do not create a duplicate custom field. |
@@ -935,6 +1005,6 @@ Frontend highlights: `b925868c` (Link dropdown buttons no longer submit the acti
 
 ## 24. Implementation status
 
-The working tree implements the [December contract](proposals/2026-12-buyer-unit-intake/README.md): shared linked Buyer alternatives, exact International geography, Unit-only Fast Selling, Buyer-only Investor, standalone type policy, locked Owner/source intake, optional price on either path, Collect Owner Price and updated Gross/Net/maintenance projections. Commercial readiness applies to all origins and stays independent of the optional private packet. Forward/reverse suggestions use the guided action for final selection. No public website/feed or publication action is included.
+The working tree implements the [December contract](proposals/2026-12-buyer-unit-intake/README.md): shared linked Buyer alternatives, exact International geography, Unit-only Fast Selling, Buyer-only Investor, standalone type policy, locked Owner/source intake, optional price on either path, Collect Owner Price and updated Gross/Net/maintenance projections. The current extension adds progressive runtime widgets, shared listing-document policy, private website opt-in/readiness and pause repair, plus v16 permission-object and replay/popup safeguards. Commercial readiness applies to all origins independently of marketing evidence. Forward/reverse suggestions use the guided action for final selection and explicit request completion. No public website connector, feed or attachment-export endpoint is included.
 
 The [October Owner design](proposals/owner_unit_workflow/seller_unit_workflow_design.md) retains the original rationale, with changed rules superseded inline. Use the [acceptance checklist](proposals/2026-12-buyer-unit-intake/acceptance.md) and [release validation](RELEASE_VALIDATION.md) for actual verification and deployment. Live Frappe migration, worker/scheduler, File association and role-based browser cases remain separate release gates.

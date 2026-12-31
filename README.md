@@ -1,6 +1,6 @@
 # CRM Real Estate Customs
 
-**Manager setup:** [Configure popup fields by Unit Type](docs/CRM_CONTROL_PANEL.md) for Unit, Owner Add Property, Buyer Interest and Smart Match. Includes examples, inheritance, rollback and an [editable workflow](docs/diagrams/popup_policy.mmd).
+**Manager setup:** [Configure popup fields by Unit Type](docs/CRM_CONTROL_PANEL.md) for Unit, Owner Add Property, Buyer Interest and Smart Match. Includes runtime presentation widgets, website-document rules, inheritance and rollback. See [progressive forms and listing](docs/PROGRESSIVE_FORMS_AND_LISTING.md) and the [editable request/website flow](docs/diagrams/request_and_website.mmd) for the current working-tree contract.
 
 A Frappe custom app that turns **Frappe CRM** into a CRM for a real-estate brokerage and for developer (primary) sales. It runs on **Frappe Framework v16** and **Frappe Cloud**, alongside the CRM fork [`Cloudy-Z/crm-Real-State`](https://github.com/Cloudy-Z/crm-Real-State) (branch `develop`), which provides the `/crm` portal UI.
 
@@ -16,6 +16,7 @@ This app owns the data model, business rules, workflow engine, Smart Match, migr
 | [docs/proposals/owner_unit_workflow/](docs/proposals/owner_unit_workflow/seller_unit_workflow_design.md) | Implemented Owner Lead/Unit listing workflow contract and editable Mermaid diagrams. |
 | [December Buyer and Unit contract](docs/proposals/2026-12-buyer-unit-intake/README.md) | Implemented working-tree rules: linked alternatives, three-column adaptive Unit forms, optional prices and separate inventory and website-document checks. Includes editable Mermaid and an [acceptance checklist](docs/proposals/2026-12-buyer-unit-intake/acceptance.md). |
 | [Smart Match](docs/SMART_MATCH.md) | Forward matching, reverse suggestions and guided review. |
+| [Progressive forms and listing](docs/PROGRESSIVE_FORMS_AND_LISTING.md) | Current runtime widgets, shared Listing Documents, website opt-in, privacy and repeat checks; [editable request/website flow](docs/diagrams/request_and_website.mmd). |
 | [Release validation](docs/RELEASE_VALIDATION.md) | Actual December commands/results, site acceptance and deployment status. |
 | [tools/compound_import/](tools/compound_import/IMPORT_GUIDE.md) | Converter and verifier for importing Destinations, Developers, Amenities, Compounds and Phases from a spreadsheet. |
 | [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md) | Early implementation notes (historical; the technical guide is current). |
@@ -31,7 +32,9 @@ This app owns the data model, business rules, workflow engine, Smart Match, migr
 - **Sale and Rent.** Units are listed For Sale, For Rent or both. Buyer Interests are Buy or Rent.
 - **Guided Owner listing workflow.** Initial qualification, full Unit intake, Owner-vs-agent pricing, private ownership/ID/agreement evidence, Listed gate and a three-month availability verification.
 - **December intake.** Unit-only Fast Selling, Buyer-only Investor, locked Owner/source intake, standalone-eligible types and optional price on either path. Missing Owner Price uses Collect Owner Price.
-- **Commercial readiness.** Live internal eligibility is separate from Owner approval and optional private packet completeness. Only confirmed empty land can omit Layout. Future delivery requires Building Design, while delivery today or earlier requires Unit Pictures. These rules apply to the private packet, not internal matching. No public website/feed/publishing action is included.
+- **Progressive forms.** Classification → location → property details → pricing and documents, with manager-configured cards, pills, segmented choices and searchable grids. The server retains identity, validation and workflow authority.
+- **Commercial and website readiness.** Internal matching does not require marketing documents. The shared Listing Documents checklist uses published rules: by default Layout except confirmed empty land, Payment Sheet when outstanding, Unit Pictures after confirmed handover, and Building Design while handover is pending. Calendar handover is a manager opt-in.
+- **Website eligibility only.** List on Website defaults off. Opt-in requires current commercial/Owner approval and required documents; invalid existing opt-ins are paused on save or repeat checks. Files remain private. No public website connector, catalogue, feed or attachment-export API is included.
 - **Owner listing insights.** A Unit tracks changes/views and shows distinct active and total linked-Buyer counts in the portal.
 
 ## Requirements

@@ -1,0 +1,48 @@
+flowchart TB
+  subgraph Buyer[Buyer request and follow-up]
+    B1["Buyer → Interest → Action Web"] --> B2{"Entry"}
+    B2 -->|New request| B4["Choose Buy or Rent, classification and destinations"]
+    B2 -->|Initial call| B3["Answered → Interested"] --> B4
+    B4 --> B5["Refine developers, compounds, preferences and budget"]
+    B5 --> B6{"Review Smart Match"}
+    B6 -->|No suitable option| B7["Requested Unit: no inventory link"]
+    B6 -->|Select one or more| B8["One inventory Interest per eligible Unit"]
+    B7 --> B9["Choose next action and timing"]
+    B8 --> B9
+    B9 --> B10["Submit once with a stable request ID"]
+    B10 --> B11{"Lock Lead; already accepted?"}
+    B11 -->|Yes| B15["Return original result, successor and Event"]
+    B11 -->|No| B12["Validate rights, branch, saved scope and current inventory"]
+    B12 --> B13["Save Interest, legacy mirror, action, Lead rollup and successor in one transaction"]
+    B13 --> B14["Hydrate Lead Interest documents before per-record permission checks"]
+    B14 --> B15
+    B12 -.->|Rejected| B16["Roll back; retain draft for correction"]
+    B14 -.->|Failure before commit| B16
+    B16 --> B10
+    B15 --> B17{"Saved successor"}
+    B17 -->|Immediate and still open| B18["Open next dialog without planning again"]
+    B17 -->|Scheduled| B19["One Event; do not start the action"]
+  end
+  subgraph Unit[Internal inventory and website eligibility]
+    U1["Unit form or Owner → Properties → Add Property"] --> U2["Classification → location → details → optional price"]
+    U2 --> U3["Preview applicable documents; upload privately"]
+    U3 --> U4{"List on Website?"}
+    U4 -->|Off| U5["Save internally, even without a price or full packet"]
+    U4 -->|On| U6["Server checks current policy, private evidence, commercial and Owner gates"]
+    U6 --> U7{"Ready?"}
+    U7 -->|Yes| U8["Save website opt-in, not a public posting"]
+    U7 -->|No| U9{"Already opted in?"}
+    U9 -->|No| U10["Reject new opt-in; show what to fix"] --> U3
+    U9 -->|Yes| U11["Save correction, pause opt-in and record reason"]
+    U11 -->|Repair and explicitly opt in| U3
+    U8 --> U12["Later edits, File changes or daily review"] --> U6
+    U5 --> U13{"Commercially ready for this deal?"}
+    U8 --> U13
+    U13 -->|Yes| U14["Eligible for internal matching; no automatic offer"]
+    U13 -->|No| U15["Keep draft out of inventory suggestions"]
+  end
+  M["Control Panel: revisioned forms and document policy"] -.-> B4
+  M -.-> U2
+  M -.-> U3
+  M -.->|Policy or handover change| U12
+  U14 -.->|Ranked suggestions| B6

@@ -6,13 +6,15 @@ Smart Match ranks commercially ready inventory against a Buyer's requirements. L
 
 Matching produces internal search results or suggestions. It does not link a Unit, fulfill a request, send an offer, reserve inventory, create a follow-up action, or publish anything to a website. Those business changes require the agent's approved workflow submission.
 
-The custom app owns the rules. The CRM portal collects the criteria and shows the results. The source links below point to both implementations and their tests.
+The custom app owns the rules. The CRM portal collects the criteria and shows the results. The source links below point to both implementations and their tests. For current progressive widgets and private website eligibility, see [progressive forms and listing](PROGRESSIVE_FORMS_AND_LISTING.md) and the [editable request/website flow](diagrams/request_and_website.mmd). The website flag/checklist never changes matching eligibility or scoring; no public feed or connector is included.
 
 ## How the popup configuration affects search
 
 The [Real Estate Control Panel](CRM_CONTROL_PANEL.md) supplies one **Interest** policy for discovery, Requested edit and the Smart Match picker. `buyerCriteria.js` builds type, broad-category and inventory arguments. `BuyerRequirementCriteria.vue` applies the resolved labels, order and visibility. A required field blocks an incomplete final request, not a search. `interest_form_policy.py` checks saves after relation normalization. The search and reverse-ranking functions still use actual criteria, not labels or layout positions.
 
 If Apartment requires minimum beds but Land hides the field, selecting both makes the shared field optional. A minimum entered anyway still applies to all candidates. Split the request when the minimum should apply to apartments alone. Hiding a previously saved criterion does not delete it, relax matching, recalculate offers or rewrite active suggestions.
+
+Catalog-approved `widget`, `grid_columns` and `badge` attributes also reach the actual discovery/edit/picker criteria through `PropertyChoice`, not only manager preview. Cards, pills, segmented choices and searchable grids preserve canonical values. Destination remains a searchable card grid. Buyer classification/transaction fields allow presentation changes only; their identity, label and order remain fixed. Inheritance is Global → Category → Type, general → exact inventory; a shared alternative keeps a presentation attribute only when all branches agree. Active readable master choices come from `get_requirement_choice_options`, never counts from hidden Units. Late replies are discarded and lookup errors retain the draft with retry controls.
 
 ## Where the behavior lives
 
@@ -89,6 +91,8 @@ Buy requires `For Sale` or `For Sale or Rent` inventory. Rent requires `For Rent
 
 International property matching requires `interest_category: "International"`, `international_type: "Real Estate"`, and a selected Country. It searches International inventory only. The Destination's stored Country must exactly match that Country; names are not used to infer geography. International Stocks, Charity Work, and other non-property requests do not search Units. Outsource requests do not match inventory.
 
+The progressive popup waits for International subtype and Country before property matching. Saved subtype/Country and criteria stay locked during Match Requested Unit. Non-property subtypes omit new property criteria rather than leaking old property choices into the payload. The legacy `Lead Interested Unit.inventory_search_scope` Select now accepts International so a valid standalone write can complete its compatibility mirror; the mirror remains non-authoritative. Historical domestic restrictions stay intact. Before promoting a legacy Brokerage Request to domestic inventory, edit the unlocked request to set its main Buy/Rent budget. The server rejects promotion without it rather than inventing a budget.
+
 See [`test_owner_rename_and_rentals.py`](../tests/test_owner_rename_and_rentals.py) for Rent normalization and [`test_reverse_matching.py`](../tests/test_reverse_matching.py) for reverse monthly-rate and exact-Country gates.
 
 ## Scores, weights, and explanations
@@ -142,7 +146,7 @@ The response's `affordability` object separates total budget, down payment, mont
 
 ## Commercial readiness and the optional private packet
 
-Saving a Unit is not readiness approval. The Unit controller allows unpriced drafts while keeping structural validation, derived financial outputs, immutable Owner/SKU rules, and workflow-controlled lifecycle fields. The portal's intake utility hides evidence uploads on new-Unit and Owner-intake forms. Agents can complete optional packet files after saving. See [`unitIntake.js`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/utils/unitIntake.js) and the [`Unit controller`](../real_estate_crm_customs/real_estate_crm_customs/doctype/real_estate_unit/real_estate_unit.py).
+Saving a Unit is not readiness approval. The Unit controller allows unpriced drafts while keeping structural validation, derived financial outputs, immutable Owner/SKU rules and workflow-controlled lifecycle fields. New Unit and Owner intake progress through classification, location, property details, then pricing/documents without intermediate writes. The shared Listing Documents section replaces raw evidence fields on those paths and saved Unit edits. Private uploads can be staged before save and claimed in the final transaction. Keep List on Website off to save internally without required marketing documents. See [`unitIntake.js`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/utils/unitIntake.js) and the [`Unit controller`](../real_estate_crm_customs/real_estate_crm_customs/doctype/real_estate_unit/real_estate_unit.py).
 
 `unit_is_inventory_ready(unit, deal_type)` checks commercial facts only. It does not read marketing files in matching batches. The checks include saved identity and SKU, an active Unit Type with consistent category, finishing, a valid delivery date, canonical geography, area units, and positive built-up or land area. A Compound is required unless the Unit Type permits standalone inventory. Room-applicable types require explicitly confirmed non-negative whole bedroom and bathroom counts. Land types can be ready without fabricated room counts.
 
@@ -150,7 +154,7 @@ The Unit must be Available with no closing or sold Interest. It needs a compatib
 
 Resale needs an Owner. Primary inventory must not have one. Owner-linked inventory needs `Listed` or `Verification Due`, valid private ownership/identity/agreement evidence, and a non-expired agreement. Commercial readiness rejects blank legacy Owner lifecycle status. It also requires a valid `next_verification_due` no earlier than 14 days before the current site date, including when the stored state still says Listed. See `_commercial_missing` and the live Owner gates in [`owner_workflow.py`](../real_estate_crm_customs/owner_workflow.py).
 
-`inventory_readiness` returns four fields:
+`inventory_readiness` returns commercial and packet fields, plus per-transaction `side_readiness` when no deal is supplied. For example:
 
 ```json
 {
@@ -163,24 +167,46 @@ Resale needs an Owner. Primary inventory must not have one. Owner-linked invento
 
 `ready` and `missing` describe commercial eligibility. `packet_ready` requires that eligibility plus packet completeness. `packet_missing` includes commercial failures and any packet gaps.
 
-| Condition at the time of the check | Required private evidence |
+The shared `document_checklist` evaluates the published listing policy for packet, preview, website validation and list readiness. These are portable defaults; managers can change the triggers, severity and exclusions through the Control Panel:
+
+| Condition at the time of the check | Default required private evidence |
 |---|---|
 | Every Unit except confirmed empty land | Unit-specific Layout (`unit_layout`), not a Compound plan |
-| Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) and a consistent Outstanding declaration |
+| Outstanding installments or positive Remaining | Payment Sheet (`payment_sheet`) |
 | Ready to Move under the handover policy | Unit Pictures (`unit_photo`) |
 | Awaiting handover | Building Design (`building_design`, PDF or supported image) |
 
-These rules accumulate. **Empty land waives only Layout among the documents.** A future empty parcel with a balance still needs Building Design and a Payment Sheet. Once handover is confirmed the media requirement changes to Unit Pictures. A missing or invalid date blocks readiness; the server does not guess the media. Declare installments as None or Outstanding; Unknown is not proof of settlement. Missing marketing files do not block otherwise eligible internal matching. A complete packet is a private checklist for a future website, not permission to publish or expose attachments.
+By default, empty land waives only Layout among the documents. A pending parcel with a balance still needs Building Design and Payment Sheet. Confirmed mode changes media to Unit Pictures only after actual manager-confirmed handover. Calendar mode is a manager opt-in. A missing or invalid delivery date blocks commercial readiness. Declare installments as None or Outstanding for packet quality; positive Remaining with another declaration adds a packet-consistency gap. Unknown alone does not require a sheet or prove settlement. Packet declaration gaps are separate from website-document checks. Missing marketing files never block otherwise eligible internal matching.
 
-For example, an otherwise eligible standalone Residential Land Unit with positive land area, no finishing and no documents can match only after explicit empty-land confirmation. If delivery is tomorrow and installments are None, `ready` can be true while `packet_missing` contains just `building_design`. Tomorrow it contains `unit_photo` instead. A conventional parcel without confirmation does not get the exemption.
+For example, an otherwise eligible standalone Residential Land Unit with positive land area, no finishing and no documents can match only after explicit empty-land confirmation. With pending handover and installments None, `ready` can be true while `packet_missing` contains just `building_design`. In Confirmed mode, the calendar advancing does not replace that requirement with `unit_photo`; actual confirmation does. A conventional parcel without confirmation does not get the exemption.
 
 `reverse_matching._fingerprint` includes the explicit confirmation because it can change commercial eligibility. An unchecked value retains the earlier signature. Building Design does not influence the score or trigger a new match. The eligibility rule lives in `inventory_readiness._structural_missing`; the delivery and document rules live in `inventory_readiness.inventory_readiness`.
 
-Optional files may be absent on save. Supplied files must pass `validate_inventory_evidence`: separate private File records bound to the exact Unit and evidence field, supported content type, and readable valid content. Public/remote URLs, broken files, duplicated aliases, another Unit's attachments, and Owner legal files reused as marketing evidence are rejected. Current-user staged private uploads can be claimed transactionally during save. Readiness APIs return reason codes, not evidence URLs or Owner documents.
+Optional files may be absent on save. New/changed files must pass `validate_inventory_evidence`: separate private File records bound to the exact Unit/field, supported type and valid content. Public/remote URLs, duplicate aliases, another Unit's attachments and legal files reused as marketing evidence are rejected. Current-user staged private uploads are claimed transactionally under File locks. Unchanged saved unavailable references may survive workflow saves, but never count as readiness. Custom evidence uses parent binding `website_documents.<document_key>` and cannot move between Units/keys or reuse another actor's staged upload. Readiness APIs return reason codes/labels, not evidence URLs or Owner documents.
 
-The Unit form [`RealEstateForm.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/pages/RealEstateForm.vue) and [`OwnerListingWorkflow.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/components/OwnerListingWorkflow.vue) show commercial status and separate packet gaps. Its linked-Buyer/view metrics are separate from suggestion counts. The backend exposes a permission-safe `count_suggestions(unit=...)` API; a Unit badge is not wired into these inspected components. Packet completeness grants no website or publication approval.
+The Unit form [`RealEstateForm.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/pages/RealEstateForm.vue) shows commercial status and the shared Listing Documents section; [`OwnerListingWorkflow.vue`](https://github.com/Cloudy-Z/crm-Real-State/blob/develop/frontend/src/components/OwnerListingWorkflow.vue) directs agents there for current document/website checks. Unit lists use batched website-readiness badges. Linked-Buyer/view metrics, website readiness and internal suggestion counts are different quantities. `count_suggestions(unit=...)` remains a separate permission-safe API. Packet completeness alone grants no website approval or public File access.
 
 The separation is exercised by `test_internal_inventory_can_be_ready_without_marketing_packet` in [`test_unit_intake_readiness.py`](../tests/test_unit_intake_readiness.py).
+
+## Private website readiness, precedence and repeat checks
+
+`listing_policy.default.json` owns the portable document defaults. Managers publish document rules together with form/market rules under one revision, and restore all three together. Triggers are always/outstanding/rtm/pending/never; severity is required or warning. Exact Unit Type and confirmed-empty-land exclusions are explicit. All four built-in keys remain stable; custom keys are safe lowercase identifiers, not DocFields or legal/structural aliases. A warning does not block eligibility.
+
+The policy maps derived delivery statuses to rtm and pending groups. Defaults put Ready to Move in rtm and Off Plan, Due this month, Overdue and Legacy Ready (Unconfirmed) in pending. For an overlap, precedence rtm suppresses pending, pending suppresses rtm, and both requires both groups' applicable documents. Always/outstanding rules still accumulate. Default precedence is rtm. Actual active handover mode and site date drive these checks, never a contract date or stale stored label.
+
+`list_on_website` defaults off. A new opt-in must pass live commercial readiness, required documents and applicable Owner approval. Owned dual listings need both advertised sides approved/priced even when internal transaction-specific matching can proceed on one side. Website readiness also reads available bytes for verified Owner proof/ID and the private agreement. File deletion/provider loss is missing evidence, never approval. Saving an already-opted-in Unit that becomes invalid pauses the flag with `website_unlisted_reason` instead of blocking a genuine sale, withdrawal or price correction.
+
+`website_listing.recheck_listed` repeats live eligibility daily and after committed File/policy/handover-mode changes. It locks current opt-ins in name order, checks bounded 100-row pages with request-local prefetch and queues continuations after commit. It only pauses flag/reason; it never reprices history or opts in again. Agents must explicitly opt in after repair. A future connector must evaluate live readiness and opt-in together. No public catalogue/feed, connector, legal-file export or attachment-download endpoint is implemented.
+
+Authenticated APIs in `real_estate_crm_customs.website_listing` are:
+
+| Method | Scope and response |
+|---|---|
+| `get_listing_policy()` | Authorized Unit read/create; policy, revision, handover mode, site date and delivery labels. |
+| `preview_listing(values)` | Allowlisted draft overlay. A saved name requires Unit/Owner read; unnamed drafts report commercial review on save. Returns document keys/labels/attachment booleans, missing labels, warnings, blocker codes, ready, listed and revision. No writes or claims. |
+| `list_readiness(names)` | Up to 100 names with Unit read; inaccessible/missing Units and inaccessible Owners are omitted. Per-name missing/warnings/blockers/ready/listed only. |
+
+`listed` is current website eligibility plus opt-in, not a public-feed result. These responses expose no File URLs, Owner contacts or legal attachments. Portal preview keeps staged input private, discards late replies, validates response shape and offers retry. Internal saves with opt-in off do not depend on successful website preview. Standard File download permissions still apply.
 
 ## Reverse suggestions, stale rows, and permissions
 
@@ -215,11 +241,13 @@ Do not call initialization as a routine repair or reset the control boundary/cur
 3. Select one or more Units. The picker only returns a pending choice. Opening a Unit may log a portal view; it does not create a Buyer Interest. Cancelling discards the pending dialog selection.
 4. If no suitable inventory exists in a new property flow, choose **Requested Unit — No Suitable Match**. Final submission stores independent demand without a Unit. A Match Requested Unit action instead requires actual inventory selection.
 5. Review Internal Unit Suggestions on an active Requested Interest. **Review in guided action** requires the allowed Add Interest / Match Requested Unit action and no conflicting current action. It prefills that exact request and a draft Unit selection.
-6. Complete the required next-action details and use the final **Submit**. Only this approved bundle can promote matched inventory Interests and fulfill the original request. Offers remain a separate explicit workflow action.
+6. Choose **Keep searching** or **Finish this request** explicitly after selecting Units. Complete required next-action details and use final **Submit**. The approved bundle promotes matched inventory Interests; only Finish this request fulfills the source request. Offers remain a separate explicit workflow action.
 
 [`submit_lead_action_bundle`](../real_estate_crm_customs/api.py) processes one Frappe transaction with an idempotency key. For Match Requested Unit, it requires exactly one Requested Interest and readable scope. It locks selected Units, checks current permissions and readiness, and enforces the saved request's hard preferences before applying the submitted snapshot. An incompatible change in a draft cannot silently override the saved request's hard conditions. Save an unlocked requirement edit first when those conditions need changing.
 
-The bundle creates or reuses inventory Interests, transitions the source request to Fulfilled, and records replacement links. Validation failure rolls back the bundle. The preview and stored suggestion are not final authorization. Direct requirement edits use [`update_interest_record`](../real_estate_crm_customs/api.py); they cannot link inventory or change category and require an unlocked Requested Interest.
+The bundle creates or reuses inventory Interests. With `fulfill_request: 1`, it transitions the source to Fulfilled and records replacement links; otherwise the request stays open. Validation failure rolls back the bundle. Replay returns the saved action and same-Lead successor instead of creating a follow-up from a retried draft. The preview and stored suggestion are not final authorization. Direct requirement edits use [`update_interest_record`](../real_estate_crm_customs/api.py); they cannot link inventory or change category and require an unlocked Requested Interest.
+
+The unified popup blocks repeat submit and close while saving, retains errors/drafts and preserves the bundle request key for retry. Shared create popups separately use `popupSubmission.js`: fresh parent draft, target doctype forced after hooks, parent identity stripped while child metadata/`__newname` survive. An unconfirmed plain insert blocks blind retry; a successful save followed by callback/navigation failure remains saved. Owner meeting cancellation has no successor; dedicated reschedule requires current action, future time, optimistic version and a replay key that returns the same replacement.
 
 ## Operating examples
 
@@ -288,7 +316,7 @@ Use a test site and existing valid masters. These steps describe a demo; they do
 3. Preview the request in Smart mode. Confirm that a wrong type/place branch, insufficient beds, or missing required nanny room never appears. Use a valid Compound and its Phases to demonstrate parent inclusion and sibling-Phase exclusion.
 4. Compare an over-budget Unit in Smart and Exact modes. Add an explicit financing limit and show the Unknown financing message in Smart mode, followed by an empty Exact result. Compare daily-only and monthly rentals to show the manual estimate and reverse monthly-rate requirement.
 5. Save a request with no selected Unit, then create or meaningfully edit matching inventory after matching has been initialized. Allow the after-commit worker and any continuation pages to finish. Review the internal suggestion without submitting; no Interest should be linked and the request should remain Requested.
-6. Cancel the guided review, then reopen it and submit a valid complete bundle. Confirm the source request is Fulfilled and the selected inventory Interests exist. Confirm that no offer was sent and Unit availability was not reserved merely by matching.
+6. Cancel the guided review, then reopen it and submit a valid bundle with Finish this request. Confirm Fulfilled and the selected inventory Interests. Repeat on another request with Keep searching and confirm it stays Requested. No offer is sent or Unit reserved merely by matching.
 7. With a separate still-open request, remove current eligibility or read permission and refresh the dedicated suggestion list and count. They should hide the pair immediately. Run bounded repair to reconcile stored activity, then restore eligibility through the approved workflow if desired.
 
 ## Troubleshooting
@@ -319,6 +347,10 @@ The Unit may have been sold, reserved, repriced into an unready state, made inac
 
 Confirm canonical master names and parent relationships. A child selection normally replaces its broad parent; retain the broad alternative explicitly when intended. `[]` is a clear, not an omitted value. Upgrade scalar-only clients before editing a request with multiple alternatives. Portal lookup loaders discard late replies from older parent selections instead of overwriting newer choices.
 
+### Sales User action context fails with `DocType None`
+
+The v16 User Permission path needs a Document's doctype/meta and linked children. Raw `get_all` row dictionaries lack them; Administrator bypasses that branch. `_visible_interests` hydrates trusted database snapshots as Lead Interest Documents before checking permission, then shares readable Interest/Unit/Owner rows across context projections. Keep those permissions intact and test as Sales User with linked User Permissions. A null doctype in a create payload is a separate popup-sanitization issue, not grounds to bypass backend permission checks.
+
 ### Optional evidence is rejected
 
 Use a separate supported private upload for each evidence field, attached to the right Unit and field or staged by the current user. Check file bytes, privacy, ownership, duplicate URLs, and attachment bindings. Owner ID, ownership proof, and agreements cannot double as marketing evidence. Missing optional files leave packet gaps; malformed supplied files can still block a save.
@@ -345,4 +377,4 @@ yarn test:run tests/unit/buyerCriteria.test.js \
   tests/unit/buyerFlow.test.js tests/unit/unitIntake.test.js
 ```
 
-The listed backend suites and all three portal suites were run successfully during this documentation pass. These tests do not replace a deployed-site check of scheduler delivery, real permissions, private-file providers, or the complete guided workflow.
+The earlier documentation pass recorded successful runs of the listed backend suites and three portal suites. That is historical verification, not a result for the current working tree. This documentation update did not run application suites. Current targets also include control-panel extension, listing policy/evidence, website legal evidence, Buyer recovery and Owner popup backend tests, plus property-field, progressive dependency, listing-documents, website-listing and shared-popup frontend tests. Real v16 Sales User/User Permission, File-provider, worker/scheduler and complete guided-workflow checks remain separate release gates.

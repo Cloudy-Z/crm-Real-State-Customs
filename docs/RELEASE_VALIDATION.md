@@ -1,5 +1,26 @@
 # December Buyer and Unit release: validation and rollout
 
+## Enhanced pre-release · 31 December 2026
+
+[Agent walkthrough, diagnosis and staging checklist](PROGRESSIVE_FORMS_AND_LISTING.md) · [Editable workflow](diagrams/request_and_website.mmd) · [Portal handoff](https://github.com/Cloudy-Z/crm-Real-State/blob/enhanced-pre-release/docs/real-estate-december-intake.md)
+
+Tested the paired changes based on backend `e4fc840` and portal `796440a` on isolated Frappe **16.65.0** sites. No production deployment, customer calls, external messaging or public listing feed. The browser tests used synthetic records. Database test scripts rolled their own fixtures back.
+
+| Check | Observed result |
+|---|---|
+| Original New Request failure | Reproduced `DocType None not found` under a Sales User when rebuilding action context. Administrator bypassed the failing permission path. Hydrating trusted Interest rows as Documents fixed the failure without relaxing permission checks. |
+| Backend and metadata | 425 Python tests passed. Python compilation and fatal checks passed on the custom app. Strict parsing covered 27 JSON inputs; all 25 DocTypes had complete field-order membership without duplicate positions. |
+| Installation and upgrade | Bench dependency validation, clean installation and repeated migrations passed on fresh and upgraded test sites. The tested backend application files and compiled portal source matched the release working trees. |
+| Real dispatcher and ORM, per site | 12 [request scenarios](../tools/check_request_cycle.py), 64 [website/private evidence checks](../tools/check_website_listing.py), 19 mixed-purchase checks and 22 rental checks passed on **each** site. Coverage included corrections, immediate and scheduled follow-ups, replay, International mirroring, private File binding and Owner evidence. |
+| Call Log and recovery | Six native `test_create_lead_from_call_log*` cases passed per site, including outgoing customer selection and existing links. Additional rollback checks covered a serialized call identifier and explicit manager repair of an invalid saved policy. Omission did not silently activate replacement defaults. |
+| Portal | 373 regular tests in 31 files, 55 shared popup tests and 2 manager tests passed. Changed-file ESLint reported no errors and three existing multiple-component warnings. The dedicated popup tests include an asynchronous hook veto, pending dismissal, one insert, failed navigation and post-save association failure. |
+| Final compiled browser run, Sales User | Chromium desktop (1430 px) and phone viewport (390 × 844) each sent one Buyer action POST. Readback confirmed one open Requested Interest with no Unit and one successor per Lead. Do Now produced a Due call without an Event; Answered worked on the first click and Wrong Number removed the old Next Action. Schedule for Later produced a Planned call and a linked Event at the selected time without opening an immediate dialog. |
+| Property intake | The phone Owner and desktop Primary flows each blocked an incomplete opt-in before posting. Turning it off allowed an unpriced save. Readback found one linked Owner Resale Unit and the new Primary Unit, both opted out. A separate saved-Unit run checked private Layout and Building Design uploads, reactive Payment Sheet visibility as installments changed, persisted opt-in after reload and list readiness badges. |
+
+**Build and limits.** The production asset build in a bench-shaped workspace succeeded. Workbox reported a `brace_expansion_1.expand` glob warning; offline precaching is not certified. The isolated portal also logged a 403 on the optional upstream telemetry `is_enabled` call, separate from the successful save requests. The generated Call Log type block retains pre-existing standalone Ruff annotation diagnostics. Physical iOS/Android dialer handoff, real storage and queue configuration, production data and simultaneous agents require separate staging acceptance.
+
+**Staging order.** Back up staging. On an existing site, migrate the paired custom backend first, then rebuild and load the paired portal. Check the scheduler and long workers, hard-refresh the browser and test with a normal Sales User as well as a manager. Do not reset Lead data or run the fixture scripts on a live site.
+
 ## Enhanced pre-release · 30 December 2026
 
 [Paired branch guide, migration precautions and manual checklist](ENHANCED_PRE_RELEASE.md). The tested trees are based on backend `8bb4e08` and portal `31d92ef`. No production connection or deployment.
