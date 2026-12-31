@@ -635,24 +635,31 @@ def get_requirement_choice_options(destinations=None, developers=None, unit_cate
     destinations = _parse_json_list(destinations)
     developers = _parse_json_list(developers)
     unit_categories = _parse_json_list(unit_categories)
-    for destination in destinations:
-        _validate_active_destination(destination)
-        if not frappe.has_permission("Real Estate Destination", ptype="read", doc=destination):
-            frappe.throw(_("You cannot read this Destination."), frappe.PermissionError)
-    project_filters = {"destination": ["in", destinations]} if destinations else {"name": ["in", []]}
-    all_projects = frappe.get_list("Real Estate Project", filters=project_filters,
+    # Permission-aware masters also serve the first screen of the card grid.
+    # Do not check destinations one at a time or derive counts from hidden Units.
+    places = frappe.get_list("Real Estate Destination", filters={"is_active": 1},
+        fields=["name", "country", "destination_code"], order_by="name asc", limit_page_length=0)
+    categories = frappe.get_list("Real Estate Unit Category", filters={"is_active": 1},
+        fields=["name"], order_by="name asc", limit_page_length=0)
+    available_categories = {row["name"] for row in categories}
+    if set(destinations) - {row["name"] for row in places} or set(unit_categories) - available_categories:
+        frappe.throw(_("Select active, accessible Destinations and Unit Categories."), frappe.PermissionError)
+    all_projects = frappe.get_list("Real Estate Project", filters={"destination": ["in", destinations]},
         fields=["name", "destination", "developer", "record_type", "parent_compound"],
-        order_by="name asc", limit_page_length=0)
-    accessible_developers = set(frappe.get_list("Property Developer", pluck="name", limit_page_length=0))
+        order_by="name asc", limit_page_length=0) if destinations else []
+    linked = sorted({p.get("developer") for p in all_projects if p.get("developer")})
+    accessible_developers = set(frappe.get_list("Property Developer", filters={"name": ["in", linked]},
+        pluck="name", limit_page_length=0)) if linked else set()
     branches = sorted({(row.get("developer"), row.get("destination")) for row in all_projects
                       if row.get("developer") in accessible_developers})
     projects = [dict(row) for row in all_projects
                 if (not developers or row.get("developer") in developers)
                 and (not row.get("developer") or row.get("developer") in accessible_developers)]
     types = frappe.get_list("Real Estate Unit Type",
-        filters={"unit_category": ["in", unit_categories]} if unit_categories else {},
-        fields=["name", "unit_category"], order_by="name asc", limit_page_length=0)
-    return {"types": [dict(row) for row in types], "projects": projects,
+        filters={"is_active": 1, "unit_category": ["in", unit_categories or sorted(available_categories)]},
+        fields=["name", "unit_category"], order_by="name asc", limit_page_length=0) if categories else []
+    return {"destinations": [dict(row) for row in places], "categories": [dict(row) for row in categories],
+            "types": [dict(row) for row in types], "projects": projects,
             "developers": [{"name": developer, "destination": destination} for developer, destination in branches]}
 
 
@@ -693,10 +700,15 @@ def _apply_interest_payload(doc, interest_data, require_inventory_requirements=F
     if requested and units:
         frappe.throw(_("Choose inventory units or Requested Unit, not both."))
     property_request = is_property_requirement(category, interest_data.get("international_type"))
+    # A historical Brokerage Request can be saved without a budget, but an
+    # actual domestic Unit is promoted to a Resale/Primary Lead Interest.
+    promoting_legacy = category == "Brokerage Request" and bool(units)
     try:
         snapshot = requirement_snapshot(interest_data, currency=_site_currency(),
-            required_total=require_inventory_requirements and category in ("Resale", "Primary"))
+            required_total=require_inventory_requirements and (category in ("Resale", "Primary") or promoting_legacy))
     except RequirementError as exc:
+        if promoting_legacy and "Budget is required" in str(exc):
+            frappe.throw(_("Edit the saved request and set its main budget before linking inventory."), frappe.ValidationError)
         frappe.throw(str(exc), frappe.ValidationError)
     if property_request and not snapshot.get("place_choices"):
         frappe.throw(_("Preferred Destination is mandatory for property requirements."))
@@ -2216,9 +2228,10 @@ def review_interest_deletion(lead, row_name, decision, request_name=None, note=N
 def get_interest_workflow_context(lead):
     """Return standalone Interests and role capabilities required by the workboard."""
     doc = _get_lead_doc(lead)
+    visible = _visible_interests(doc)
     return {
-        "rows": _eligible_interest_rows(doc),
-        "workboard": _interest_workboard(doc),
+        "rows": _eligible_interest_rows(doc, visible),
+        "workboard": _interest_workboard(doc, visible),
         "can_review_deletions": _is_manager(),
     }
 
@@ -2504,7 +2517,7 @@ def _action_schema(action, lead_doc):
     return "generic.result.v1"
 
 
-def _allowed_action_definitions(lead_doc):
+def _allowed_action_definitions(lead_doc, visible=None):
     """Return Lead-level actions only; unit-specific actions belong to each Lead Interest."""
     if _is_owner_role(lead_doc.get("party_type")):
         return []
@@ -2547,7 +2560,8 @@ def _allowed_action_definitions(lead_doc):
     matched = (
         [
             row.name
-            for row in _get_standalone_interests(lead_doc.name, include_closed=False)
+            for row in (_get_standalone_interests(lead_doc.name, include_closed=False)
+                        if visible is None else [row for row, _facts in visible if row.is_active])
             if row.workflow_status == "Matched"
             and not _open_standalone_action_for_interest(row.name)
         ]
@@ -2567,7 +2581,7 @@ def _allowed_action_definitions(lead_doc):
     return options
 
 
-def _allowed_interest_action_definitions(interest):
+def _allowed_interest_action_definitions(interest, unit=None):
     """Legal row-level actions, including explicit signing and category-specific meetings."""
     if not interest.is_active or interest.workflow_status in ("Rejected", "Superseded", "Cancelled", "Fulfilled", "Closed Won"):
         return []
@@ -2575,7 +2589,8 @@ def _allowed_interest_action_definitions(interest):
         "requires_interest_rows": True, "scope_type": "Interest", "unit": interest.unit, "requires_unit": bool(interest.unit)}
     actions = []
     state = interest.workflow_status
-    unit = frappe.db.get_value("Real Estate Unit", interest.unit, ["status", "owner_lead", "developer", "closing_interest"], as_dict=True) if interest.unit else None
+    if unit is None and interest.unit:
+        unit = frappe.db.get_value("Real Estate Unit", interest.unit, ["status", "owner_lead", "developer", "closing_interest"], as_dict=True)
     if unit and (unit.status in ("Sold", "Rented") or (unit.status == "Reserved" and unit.closing_interest != interest.name)):
         return []
     def add(kind, purpose, label):
@@ -2605,9 +2620,10 @@ def _allowed_interest_action_definitions(interest):
     return actions
 
 
-def _current_workflow_snapshot(lead_doc):
+def _current_workflow_snapshot(lead_doc, visible=None):
     if _standalone_interests_available():
-        interests = _get_standalone_interests(lead_doc.name, include_closed=True)
+        interests = (_get_standalone_interests(lead_doc.name, include_closed=True)
+                     if visible is None else [row for row, _facts in visible])
         from real_estate_crm_customs.interest_workflow import _has_closed_won_evidence
 
         active = [row for row in interests if row.is_active]
@@ -2644,18 +2660,48 @@ def _current_workflow_snapshot(lead_doc):
     }
 
 
-def _eligible_interest_rows(lead_doc):
+def _visible_interests(lead_doc):
+    """Bulk-load the scoped, permission-checked rows shared by both popup projections.
+
+    get_all('*') yields dictionaries, not Documents. A v16 user-permission check
+    needs doc.doctype, doc.meta and the linked children; Administrator short-circuits
+    that code. Hydrate from the trusted DB snapshot, not browser values or an extra
+    query per Interest. Never loosen the visibility of a linked Unit or its Owner.
+    """
+    if not _standalone_interests_available():
+        return []
+    interests = []
+    for row in _get_standalone_interests(lead_doc.name, include_closed=True):
+        doc = frappe.get_doc(dict(row, doctype="Lead Interest"))
+        if frappe.has_permission("Lead Interest", ptype="read", doc=doc):
+            interests.append(row)
+    names = sorted({row.unit for row in interests if row.get("unit")})
+    units = {u.name: u for u in frappe.get_list(
+        "Real Estate Unit", filters={"name": ["in", names]},
+        fields=["name", "owner_lead", "developer", "status", "closing_interest"],
+        limit_page_length=0,
+    )} if names else {}
+    owner_names = sorted({u.owner_lead for u in units.values() if u.get("owner_lead")})
+    owners = {o.name: o.get("party_type") for o in frappe.get_list(
+        "CRM Lead", filters={"name": ["in", owner_names]}, fields=["name", "party_type"], limit_page_length=0,
+    )} if owner_names else {}
+    visible = []
+    for row in interests:
+        unit = units.get(row.unit)
+        if row.unit and (not unit or (unit.get("owner_lead") and unit.owner_lead not in owners)):
+            continue
+        facts = dict(unit or {})
+        facts["owner_party_role"] = owners.get(facts.get("owner_lead"))
+        visible.append((row, frappe._dict(facts)))
+    return visible
+
+
+def _eligible_interest_rows(lead_doc, visible=None):
     from real_estate_crm_customs.preference_policy import choices, requested_min_beds
     if _standalone_interests_available():
         rows = []
-        for interest in _get_standalone_interests(lead_doc.name, include_closed=True):
-            if not frappe.has_permission("Lead Interest", ptype="read", doc=interest):
-                continue
-            if interest.get("unit") and not frappe.has_permission("Real Estate Unit", ptype="read", doc=interest.unit):
-                continue
+        for interest, unit_facts in _visible_interests(lead_doc) if visible is None else visible:
             label = interest.unit or interest.request_notes or interest.international_country or interest.name
-            unit_facts = frappe.db.get_value("Real Estate Unit", interest.unit, ["owner_lead", "developer"], as_dict=True) if interest.unit else {}
-            unit_facts = unit_facts or {}
             rows.append({
                 "name": interest.name,
                 "legacy_row_name": interest.legacy_child_row,
@@ -2664,7 +2710,7 @@ def _eligible_interest_rows(lead_doc):
                 "owner_lead": unit_facts.get("owner_lead"),
                 "unit_developer": unit_facts.get("developer"),
                 "developer": unit_facts.get("developer"),
-                "owner_party_role": frappe.db.get_value("CRM Lead", unit_facts.owner_lead, "party_type") if unit_facts.get("owner_lead") else None,
+                "owner_party_role": unit_facts.get("owner_party_role"),
                 "interest_category": interest.category,
                 "record_type": interest.record_type,
                 "workflow_status": interest.workflow_status,
@@ -3065,17 +3111,13 @@ def _ensure_owner_action_event(action, lead_doc):
     action.save(ignore_permissions=True)
 
 
-def _interest_workboard(lead_doc):
+def _interest_workboard(lead_doc, visible=None):
     """Serialize each standalone Interest with its independent lock and action menu."""
     if not _standalone_interests_available():
         return []
     board = []
     from real_estate_crm_customs.preference_policy import choices, requested_min_beds
-    for interest in _get_standalone_interests(lead_doc.name, include_closed=True):
-        if not frappe.has_permission("Lead Interest", ptype="read", doc=interest):
-            continue
-        if interest.get("unit") and not frappe.has_permission("Real Estate Unit", ptype="read", doc=interest.unit):
-            continue
+    for interest, unit_facts in _visible_interests(lead_doc) if visible is None else visible:
         current_name = _open_standalone_action_for_interest(interest.name)
         current = _get_action_doc(current_name, lead_doc.name) if current_name else None
         if current:
@@ -3084,7 +3126,7 @@ def _interest_workboard(lead_doc):
         allowed = (
             []
             if current or not interest.is_active or lead_doc.get("interest_status") != "Interested"
-            else _allowed_interest_action_definitions(interest)
+            else _allowed_interest_action_definitions(interest, unit_facts if interest.unit else None)
         )
         transitions = frappe.get_all(
             "Lead Interest Transition",
@@ -3094,10 +3136,6 @@ def _interest_workboard(lead_doc):
             limit_page_length=5,
         ) if frappe.db.exists("DocType", "Lead Interest Transition") else []
         label = interest.unit or interest.request_notes or interest.international_country or interest.name
-        unit_facts = frappe.db.get_value("Real Estate Unit", interest.unit, ["owner_lead", "developer"], as_dict=True) if interest.unit else {}
-        unit_facts = unit_facts or {}
-        if unit_facts.get("owner_lead") and not frappe.has_permission("CRM Lead", ptype="read", doc=unit_facts.get("owner_lead")):
-            continue
         board.append({
             "name": interest.name,
             "legacy_row_name": interest.legacy_child_row,
@@ -3111,7 +3149,7 @@ def _interest_workboard(lead_doc):
             "owner_lead": unit_facts.get("owner_lead"),
             "unit_developer": unit_facts.get("developer"),
             "developer": unit_facts.get("developer"),
-            "owner_party_role": frappe.db.get_value("CRM Lead", unit_facts.owner_lead, "party_type") if unit_facts.get("owner_lead") else None,
+            "owner_party_role": unit_facts.get("owner_party_role"),
             "request_status": interest.request_status,
             "request_notes": interest.request_notes,
             "requested_destination": interest.requested_destination,
@@ -3207,16 +3245,17 @@ def get_lead_action_context(lead):
     else:
         primary_command = _("Choose next action")
 
+    visible = _visible_interests(lead_doc)
     if lead_doc.get("interest_status") == "Not Interested":
         warnings.append(_("This lead is marked Not Interested. Use an explicit manager-approved requalification before continuing commercial actions."))
         policy_actions = []
     else:
-        policy_actions = _allowed_action_definitions(lead_doc)
+        policy_actions = _allowed_action_definitions(lead_doc, visible)
     # A required action suppresses immediate planning but does not suppress the
     # successor policy needed by its result form.
     allowed_actions = [] if action else policy_actions
 
-    snapshot = _current_workflow_snapshot(lead_doc)
+    snapshot = _current_workflow_snapshot(lead_doc, visible)
     if action and action.action_type == "Showing" and not action.get("unit"):
         blockers.append(_("Showing action is missing its unit context."))
     if action and action.action_type == "Send Offer" and not _action_interest_rows(action):
@@ -3234,8 +3273,8 @@ def get_lead_action_context(lead):
         "blockers": blockers,
         "warnings": warnings,
         "facts": snapshot,
-        "interest_rows": _eligible_interest_rows(lead_doc),
-        "interest_workboard": _interest_workboard(lead_doc),
+        "interest_rows": _eligible_interest_rows(lead_doc, visible),
+        "interest_workboard": _interest_workboard(lead_doc, visible),
     }
 
 
@@ -4254,8 +4293,13 @@ def _bundle_idempotent_result(lead, client_request_id):
     if not matches:
         return None
     action = _get_action_doc(matches[0].name, lead)
+    # A lost response must not strand an immediate follow-up. Load the saved
+    # link under the same Lead, never recreate it from a retried browser draft.
+    next_name = action.get("successor_action")
+    successor = _get_action_doc(next_name, lead) if next_name else None
     return {
         "action": _serialize_action(action),
+        "successor_action": _serialize_action(successor),
         "event": action.get("event"),
         "dispatch": _parse_json_object(action.get("result_data"), _("Saved action result")).get("prepared_dispatch")
             if action.get("dispatch_status") == "Prepared" else None,

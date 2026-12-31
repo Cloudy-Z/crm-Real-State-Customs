@@ -169,12 +169,26 @@ class BuyerActionRecoveryTests(unittest.TestCase):
         action = Doc(name='A', dispatch_status='Prepared', result_data=json.dumps({
             'prepared_dispatch': {'whatsapp_url': 'https://wa.me/201234?text=draft'}}))
         namespace = api_namespace(json=json, _get_action_doc=lambda *_: action,
-            _serialize_action=lambda row: dict(row), get_lead_action_context=lambda _: {})
+            _serialize_action=lambda row: dict(row) if row else None, get_lead_action_context=lambda _: {})
         namespace['frappe'].get_all = lambda *_args, **_kwargs: [Doc(name='A')]
         extract_functions(API, {'_parse_json_object', '_bundle_idempotent_result'}, namespace)
         result = namespace['_bundle_idempotent_result']('L', 'REQUEST')
         self.assertTrue(result['prepared'])
+        self.assertIsNone(result['successor_action'])
         self.assertEqual(result['dispatch']['whatsapp_url'], 'https://wa.me/201234?text=draft')
+
+    def test_bundle_replay_restores_the_saved_follow_up_from_the_same_lead(self):
+        rows = {'A': Doc(name='A', successor_action='B'), 'B': Doc(name='B', event='EV-1')}
+        def fetch(name, lead):
+            self.assertEqual(lead, 'L')
+            return rows[name]
+        namespace = api_namespace(json=json, _get_action_doc=fetch,
+            _serialize_action=lambda row: dict(row) if row else None, get_lead_action_context=lambda _: {})
+        namespace['frappe'].get_all = lambda *_args, **_kwargs: [Doc(name='A')]
+        extract_functions(API, {'_parse_json_object', '_bundle_idempotent_result'}, namespace)
+        result = namespace['_bundle_idempotent_result']('L', 'RETRY')
+        self.assertTrue(result['idempotent'])
+        self.assertEqual(result['successor_action'], {'name': 'B', 'event': 'EV-1'})
 
     def completion_namespace(self, action, **overrides):
         lead = Doc(name='L', status='Negotiating')

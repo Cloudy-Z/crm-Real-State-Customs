@@ -55,6 +55,11 @@ class FakeFrappe(types.SimpleNamespace):
     def get_list(self, doctype, filters=None, fields=None, pluck=None, **kwargs):
         if doctype == "Real Estate Unit":
             return list(self.units.values())
+        if doctype == "Real Estate Destination":
+            return [Row(name=name, country="Egypt", destination_code=name[:3])
+                    for name in ("Cairo", "Coast") if (doctype, name) not in self.denied]
+        if doctype == "Real Estate Unit Category":
+            return [Row(name="Residential")]
         if doctype == "Real Estate Project":
             return [row for row in self.projects.values() if all(
                 row.get(k) in v[1] if isinstance(v, list) and v[0] == "in" else row.get(k) == v
@@ -211,9 +216,12 @@ class PreferencePolicyTests(unittest.TestCase):
         result = namespace["get_requirement_choice_options"](["Cairo", "Coast"], ["DevA"], [])
         self.assertEqual({row["name"] for row in result["developers"]}, {"DevA", "DevB"})
         self.assertEqual({row["name"] for row in result["projects"]}, {"A", "AP", "AP2"})
+        self.assertEqual([row["name"] for row in result["destinations"]], ["Cairo", "Coast"])
+        self.assertEqual(result["categories"], [{"name": "Residential"}])
         self.frappe.denied.add(("Real Estate Destination", "Cairo"))
         with self.assertRaises(PermissionError):
             namespace["get_requirement_choice_options"](["Cairo"])
+        self.assertEqual([row["name"] for row in namespace["get_requirement_choice_options"]()["destinations"]], ["Coast"])
 
     def test_effective_price_prefers_new_total_then_legacy_mirror(self):
         function = extract_api({"_effective_unit_price"}, {})["_effective_unit_price"]
